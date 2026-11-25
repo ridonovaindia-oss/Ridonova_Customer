@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../home/data/models/ride_models.dart';
+import '../../home/presentation/widgets/map_shimmer_loading.dart';
 import '../../home/providers/ride_provider.dart';
 
 class MapViewWidget extends ConsumerStatefulWidget {
@@ -17,6 +18,7 @@ class _MapViewWidgetState extends ConsumerState<MapViewWidget> with SingleTicker
   GoogleMapController? _mapController;
   final Map<String, BitmapDescriptor> _customIcons = {};
   LatLng? _currentCameraTarget;
+  bool _hasInitialLocation = false;
 
   // Driver Marker Smooth Animation Variables
   AnimationController? _animController;
@@ -167,8 +169,12 @@ class _MapViewWidgetState extends ConsumerState<MapViewWidget> with SingleTicker
     } catch (_) {}
   }
 
-  void _animateToLocation(LatLng position) {
-    _mapController?.animateCamera(CameraUpdate.newLatLngZoom(position, 15));
+  void _animateToLocation(LatLng position, {bool instant = false}) {
+    if (instant) {
+      _mapController?.moveCamera(CameraUpdate.newLatLngZoom(position, 15.5));
+    } else {
+      _mapController?.animateCamera(CameraUpdate.newLatLngZoom(position, 15));
+    }
   }
 
   bool _isFar(LatLng p1, LatLng p2) {
@@ -206,6 +212,21 @@ class _MapViewWidgetState extends ConsumerState<MapViewWidget> with SingleTicker
     final activeRide = rideState.currentRide;
     final liveDriverUpdate = rideState.liveDriverLocation;
 
+    final isLocationFetched = (rideState.pickupLocation != null &&
+            !rideState.isFetchingLocation &&
+            rideState.pickupAddress != null &&
+            rideState.pickupAddress!.trim().isNotEmpty &&
+            rideState.pickupAddress != 'Fetching location...' &&
+            rideState.pickupAddress != 'Fetching current location...' &&
+            rideState.pickupAddress != 'Locating...') ||
+        activeRide != null;
+
+    if (isLocationFetched && !_hasInitialLocation) {
+      _hasInitialLocation = true;
+    }
+
+    final showMapShimmer = !_hasInitialLocation && activeRide == null;
+
     ref.listen(rideProvider, (previous, next) {
       if (next.currentRide != null && next.currentRide != previous?.currentRide) {
         if (next.polylinePoints.isNotEmpty) {
@@ -213,7 +234,8 @@ class _MapViewWidgetState extends ConsumerState<MapViewWidget> with SingleTicker
         }
       } else if (next.pickupLocation != null && next.pickupLocation != previous?.pickupLocation && next.currentRide == null) {
         if (_currentCameraTarget == null || _isFar(_currentCameraTarget!, next.pickupLocation!)) {
-          _animateToLocation(next.pickupLocation!);
+          // Move instantly on first location lock so user doesn't see Delhi-to-city flyover behind shimmer
+          _animateToLocation(next.pickupLocation!, instant: previous?.pickupLocation == null);
         }
       }
     });
@@ -291,24 +313,25 @@ class _MapViewWidgetState extends ConsumerState<MapViewWidget> with SingleTicker
             width: 5,
             startCap: Cap.roundCap,
             endCap: Cap.roundCap,
+            jointType: JointType.round,
           ),
         );
       }
     } else {
-      // Initial Search / Booking Mode
-      if (rideState.pickupLocation != null) {
-        markers.add(
-          Marker(
-            markerId: const MarkerId('pickup'),
-            position: rideState.pickupLocation!,
-            icon: _customIcons['pickup_pin'] ?? _customIcons['pickup'] ?? BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueGreen),
-            anchor: const Offset(0.5, 1.0),
-            infoWindow: InfoWindow(title: 'Pickup Point 📍', snippet: rideState.pickupAddress ?? 'Your Pickup Location'),
-          ),
-        );
-      }
-
+      // Initial Search / Booking Mode (Only show pickup marker if drop is also selected; otherwise center pin overlay is used)
       if (rideState.dropLocation != null) {
+        if (rideState.pickupLocation != null) {
+          markers.add(
+            Marker(
+              markerId: const MarkerId('pickup'),
+              position: rideState.pickupLocation!,
+              icon: _customIcons['pickup_pin'] ?? _customIcons['pickup'] ?? BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueGreen),
+              anchor: const Offset(0.5, 1.0),
+              infoWindow: InfoWindow(title: 'Pickup Point 📍', snippet: rideState.pickupAddress ?? 'Your Pickup Location'),
+            ),
+          );
+        }
+
         markers.add(
           Marker(
             markerId: const MarkerId('drop'),
@@ -320,59 +343,108 @@ class _MapViewWidgetState extends ConsumerState<MapViewWidget> with SingleTicker
         );
       }
 
-      // Add Nearby Drivers Markers with Aerial Custom Icons
-      for (final driver in rideState.nearbyDrivers) {
+      // Add Nearby Drivers Markers filtered by selected vehicle type
+      final visibleDrivers = rideState.nearbyDrivers.where(
+        (driver) => driver.matchesSelection(
+          selectedRideType: rideState.selectedRideType,
+          selectedVehicleTypeId: rideState.selectedVehicleTypeId,
+        ),
+      );
+
+      for (final driver in visibleDrivers) {
+        final effectiveType = parseRideTypeOrNull(driver.vehicleType) ?? rideState.selectedRideType;
         BitmapDescriptor markerIcon = BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueAzure);
-        final vType = driver.vehicleType.toLowerCase();
-        if (vType.contains('bike') && _customIcons.containsKey('bike')) {
+        if (effectiveType == RideType.bike && _customIcons.containsKey('bike')) {
           markerIcon = _customIcons['bike']!;
-        } else if (vType.contains('auto') && _customIcons.containsKey('auto')) {
+        } else if (effectiveType == RideType.auto && _customIcons.containsKey('auto')) {
           markerIcon = _customIcons['auto']!;
-        } else if (_customIcons.containsKey('car')) {
+        } else if (effectiveType == RideType.cab && _customIcons.containsKey('car')) {
           markerIcon = _customIcons['car']!;
         }
 
+        final displayVehicle = driver.vehicleType.isNotEmpty
+            ? driver.vehicleType
+            : rideState.selectedRideType.name.toUpperCase();
+
         markers.add(
           Marker(
-            markerId: MarkerId('driver_${driver.driverId}'),
+            markerId: MarkerId('driver_${driver.driverId}_${effectiveType.name}'),
             position: LatLng(driver.latitude, driver.longitude),
             rotation: driver.heading,
             anchor: const Offset(0.5, 0.5),
             icon: markerIcon,
-            infoWindow: InfoWindow(title: '${driver.vehicleType} • ⭐ ${driver.rating}'),
+            infoWindow: InfoWindow(title: '$displayVehicle • ⭐ ${driver.rating}'),
           ),
         );
       }
 
       if (rideState.polylinePoints.isNotEmpty) {
-        polylines.add(Polyline(polylineId: const PolylineId('route'), points: rideState.polylinePoints, color: const Color(0xFFFF9500), width: 5));
+        polylines.add(
+          Polyline(
+            polylineId: const PolylineId('route'),
+            points: rideState.polylinePoints,
+            color: const Color(0xFFFF9500),
+            width: 5,
+            startCap: Cap.roundCap,
+            endCap: Cap.roundCap,
+            jointType: JointType.round,
+          ),
+        );
       }
     }
 
-    return GoogleMap(
-      initialCameraPosition: CameraPosition(
-        target: activeRide != null ? LatLng(activeRide.pickupLat, activeRide.pickupLng) : (rideState.pickupLocation ?? _defaultLocation),
-        zoom: 14.5,
-      ),
-      myLocationEnabled: true,
-      myLocationButtonEnabled: false,
-      zoomControlsEnabled: false,
-      markers: markers,
-      polylines: polylines,
-      onCameraMove: (position) {
-        _currentCameraTarget = position.target;
-      },
-      onCameraIdle: () {
-        if (activeRide == null && rideState.dropLocation == null && _currentCameraTarget != null) {
-          ref.read(rideProvider.notifier).updatePickupFromCoordinates(_currentCameraTarget!);
-        }
-      },
-      onMapCreated: (controller) {
-        _mapController = controller;
-        if (activeRide != null && rideState.polylinePoints.isNotEmpty) {
-          _fitBounds(rideState.polylinePoints);
-        }
-      },
+    return Stack(
+      children: [
+        GoogleMap(
+          initialCameraPosition: CameraPosition(
+            target: activeRide != null ? LatLng(activeRide.pickupLat, activeRide.pickupLng) : (rideState.pickupLocation ?? _defaultLocation),
+            zoom: 15.0,
+          ),
+          myLocationEnabled: true,
+          myLocationButtonEnabled: false,
+          zoomControlsEnabled: false,
+          markers: markers,
+          polylines: polylines,
+          onCameraMove: (position) {
+            _currentCameraTarget = position.target;
+            if (_hasInitialLocation &&
+                activeRide == null &&
+                rideState.dropLocation == null &&
+                (rideState.pickupLocation == null || _isFar(position.target, rideState.pickupLocation!))) {
+              ref.read(rideProvider.notifier).setFetchingLocation(true);
+            }
+          },
+          onCameraIdle: () {
+            if (!_hasInitialLocation) return;
+            if (activeRide == null && rideState.dropLocation == null && _currentCameraTarget != null) {
+              if (rideState.pickupLocation == null || _isFar(_currentCameraTarget!, rideState.pickupLocation!)) {
+                ref.read(rideProvider.notifier).updatePickupFromCoordinates(_currentCameraTarget!);
+              } else if (rideState.isFetchingLocation) {
+                ref.read(rideProvider.notifier).setFetchingLocation(false);
+              }
+            }
+          },
+          onMapCreated: (controller) {
+            _mapController = controller;
+            if (activeRide != null && rideState.polylinePoints.isNotEmpty) {
+              _fitBounds(rideState.polylinePoints);
+            } else if (rideState.pickupLocation != null) {
+              _animateToLocation(rideState.pickupLocation!, instant: true);
+            }
+          },
+        ),
+
+        // Shimmer overlay displayed on app open until user's current location is properly fetched
+        IgnorePointer(
+          ignoring: !showMapShimmer,
+          child: AnimatedOpacity(
+            opacity: showMapShimmer ? 1.0 : 0.0,
+            duration: const Duration(milliseconds: 400),
+            curve: Curves.easeOut,
+            child: const MapShimmerLoading(),
+          ),
+        ),
+      ],
     );
   }
 }

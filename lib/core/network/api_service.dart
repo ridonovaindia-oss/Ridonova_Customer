@@ -52,9 +52,28 @@ class ApiService {
       final responseData = response.data;
       final parsedData = (fromJson != null && responseData != null) ? fromJson(responseData) : responseData as T?;
 
-      return ApiResponse.success(parsedData, statusCode: response.statusCode, message: response.statusMessage);
+      dynamic errors;
+      if (responseData is Map) {
+        errors = responseData['errors'] ?? responseData['error'];
+      }
+
+      return ApiResponse.success(
+        parsedData,
+        statusCode: response.statusCode,
+        message: response.statusMessage,
+        errors: errors,
+      );
     } on DioException catch (e) {
-      return ApiResponse.failure(_handleDioError(e), statusCode: e.response?.statusCode);
+      final responseData = e.response?.data;
+      dynamic errors;
+      if (responseData is Map) {
+        errors = responseData['errors'] ?? responseData['error'];
+      }
+      return ApiResponse.failure(
+        _handleDioError(e),
+        statusCode: e.response?.statusCode,
+        errors: errors,
+      );
     } catch (e) {
       return ApiResponse.failure('An unexpected error occurred: ${e.toString()}');
     }
@@ -119,8 +138,16 @@ class ApiService {
       case DioExceptionType.badResponse:
         final statusCode = error.response?.statusCode;
         final responseData = error.response?.data;
-        if (responseData is Map && responseData.containsKey('message')) {
-          return responseData['message'].toString();
+        if (responseData is Map) {
+          if (responseData.containsKey('message') && responseData['message'] != null) {
+            return responseData['message'].toString();
+          }
+          if (responseData.containsKey('error') && responseData['error'] is String) {
+            return responseData['error'].toString();
+          }
+        }
+        if (statusCode == 429) {
+          return 'Too many requests. Please try again later.';
         }
         return 'Server error ($statusCode). Please try again.';
       case DioExceptionType.cancel:

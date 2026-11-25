@@ -31,39 +31,91 @@ class _MainDashboardScreenState extends ConsumerState<MainDashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    final hasActiveRide = ref.watch(rideProvider.select((s) => s.currentRide != null));
+
+    return PopScope(
+      canPop: !hasActiveRide && _currentIndex == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_currentIndex != 0) {
+          setState(() => _currentIndex = 0);
+          return;
+        }
+        if (hasActiveRide) {
+          // Keep live trip view intact on back press; re-sync active ride & route safely
+          ref.read(rideProvider.notifier).checkActiveRideOnStartup();
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Your ride is in progress. Live tracking remains active.'),
+              duration: Duration(seconds: 2),
+            ),
+          );
+        }
+      },
+      child: Scaffold(
       body: IndexedStack(index: _currentIndex, children: _tabs),
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
           color: Colors.white,
-          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.08), blurRadius: 15, offset: const Offset(0, -4))],
-        ),
-        child: BottomNavigationBar(
-          currentIndex: _currentIndex,
-          onTap: (index) {
-            if (index == 2) {
-              ref.invalidate(rideHistoryProvider('complete'));
-              ref.invalidate(rideHistoryProvider('cancel'));
-              ref.invalidate(rideHistoryProvider('all'));
-            }
-            setState(() {
-              _currentIndex = index;
-            });
-          },
-          type: BottomNavigationBarType.fixed,
-          backgroundColor: Colors.white,
-          selectedItemColor: AppColors.primary,
-          unselectedItemColor: AppColors.textSecondary,
-          selectedLabelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-          unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w500, fontSize: 11),
-          items: const [
-            BottomNavigationBarItem(icon: Icon(Icons.home_outlined), activeIcon: Icon(Icons.home), label: 'Ride'),
-            BottomNavigationBarItem(icon: Icon(Icons.grid_view_outlined), activeIcon: Icon(Icons.grid_view), label: 'All Services'),
-            BottomNavigationBarItem(icon: Icon(Icons.receipt_long_outlined), activeIcon: Icon(Icons.receipt_long), label: 'My Rides'),
-            BottomNavigationBarItem(icon: Icon(Icons.person_outline), activeIcon: Icon(Icons.person), label: 'Profile'),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.08),
+              blurRadius: 20,
+              offset: const Offset(0, -4),
+            ),
           ],
         ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: BottomNavigationBar(
+              currentIndex: _currentIndex,
+              elevation: 0,
+              onTap: (index) {
+                if (index == 2) {
+                  ref.invalidate(rideHistoryProvider('complete'));
+                  ref.invalidate(rideHistoryProvider('cancel'));
+                  ref.invalidate(rideHistoryProvider('all'));
+                }
+                setState(() {
+                  _currentIndex = index;
+                });
+              },
+              type: BottomNavigationBarType.fixed,
+              backgroundColor: Colors.transparent,
+              selectedItemColor: AppColors.primary,
+              unselectedItemColor: const Color(0xFF94A3B8),
+              selectedLabelStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+              unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 11),
+              items: const [
+                BottomNavigationBarItem(
+                  icon: Padding(padding: EdgeInsets.only(bottom: 2), child: Icon(Icons.home_outlined)),
+                  activeIcon: Padding(padding: EdgeInsets.only(bottom: 2), child: Icon(Icons.home_rounded)),
+                  label: 'Ride',
+                ),
+                BottomNavigationBarItem(
+                  icon: Padding(padding: EdgeInsets.only(bottom: 2), child: Icon(Icons.grid_view_outlined)),
+                  activeIcon: Padding(padding: EdgeInsets.only(bottom: 2), child: Icon(Icons.grid_view_rounded)),
+                  label: 'All Services',
+                ),
+                BottomNavigationBarItem(
+                  icon: Padding(padding: EdgeInsets.only(bottom: 2), child: Icon(Icons.receipt_long_outlined)),
+                  activeIcon: Padding(padding: EdgeInsets.only(bottom: 2), child: Icon(Icons.receipt_long_rounded)),
+                  label: 'My Rides',
+                ),
+                BottomNavigationBarItem(
+                  icon: Padding(padding: EdgeInsets.only(bottom: 2), child: Icon(Icons.person_outline_rounded)),
+                  activeIcon: Padding(padding: EdgeInsets.only(bottom: 2), child: Icon(Icons.person_rounded)),
+                  label: 'Profile',
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
+    ),
     );
   }
 }

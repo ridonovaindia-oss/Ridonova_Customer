@@ -1,29 +1,25 @@
 /// Centralized class for managing API Base URLs and Endpoints.
 ///
-/// To switch to production live server, set [isProduction] to `true`.
+/// The server origin comes from the build environment:
+///   flutter run --dart-define-from-file=env/dev.json
+/// (env/*.json is gitignored; copy env/example.json)
 class ApiEndpoints {
-  /// Toggle this boolean flag to switch between local development server and live server.
-  static const bool isProduction = true;
-
-  /// Local development backend URL (10.0.2.2 points to host machine localhost from Android emulator).
-  static const String localBaseUrl = 'http://10.0.2.2:5000';
-
-  /// Production live server URL.
-  static const String liveBaseUrl = 'http://103.160.107.238:5000';
-
-  /// Active Base URL resolved dynamically based on environment setting.
-  static String get baseUrl => isProduction ? liveBaseUrl : localBaseUrl;
+  static const String baseUrl = String.fromEnvironment(
+    'API_BASE_URL',
+    defaultValue: 'https://admin.ridonova.in',
+  );
 
   // Auth Endpoints
   static const String sendOtp = '/api/auth/send-otp';
   static const String verifyOtp = '/api/auth/verify-otp';
   static const String resendOtp = '/api/auth/resend-otp';
+  static const String refreshToken = '/api/auth/refresh-token';
   static const String logout = '/api/auth/logout';
 
   // User & Profile Endpoints
   static const String profile = '/api/users/me';
   static const String updateProfile = '/api/users/me';
-  static const String updateFcmToken = '/api/users/me/fcm-token';
+  static const String updateFcmToken = '/api/fcm-token';
   static const String deleteAccount = '/api/rider/account';
 
   // Saved Addresses Endpoints
@@ -45,24 +41,32 @@ class ApiEndpoints {
 
   // 4. Post-Booking & Driver Details
   static const String riderActiveRide = '/api/rider/rides/active';
-  static String riderDriverProfile(String rideId) => '/api/rider/rides/$rideId/driver';
+  static String riderDriverProfile(String rideId) =>
+      '/api/rider/rides/$rideId/driver';
 
   // 5. Plate Verify & OTP
-  static String riderVerifyPlate(String rideId) => '/api/rider/rides/$rideId/plate-verify';
+  static String riderVerifyPlate(String rideId) =>
+      '/api/rider/rides/$rideId/plate-verify';
   static String riderGetOtp(String rideId) => '/api/rider/rides/$rideId/otp';
 
   // 6. Cancellation & History Endpoints
-  static String riderCancelPreview(String rideId) => '/api/rider/rides/$rideId/cancel-preview';
-  static String riderCancelRide(String rideId) => '/api/rider/rides/$rideId/cancel';
+  static String riderCancelPreview(String rideId) =>
+      '/api/rider/rides/$rideId/cancel-preview';
+  static String riderCancelRide(String rideId) =>
+      '/api/rider/rides/$rideId/cancel';
+  static const String riderCancelReasons = '/api/rider/cancel-reasons';
   static const String riderRidesHistory = '/api/rider/rides';
+  static String riderRideDetails(String rideId) => '/api/rider/rides/$rideId';
 
   // 7. Spending Summary Endpoint
   static const String riderSpendingSummary = '/api/rider/spending-summary';
 
   // 8. Favorite Drivers & Rating Endpoints
   static const String riderFavoriteDrivers = '/api/rider/drivers/favorites';
-  static String riderFavoriteDriver(String driverId) => '/api/rider/drivers/$driverId/favorite';
-  static String riderDriverAvailability(String driverId) => '/api/rider/drivers/$driverId/availability';
+  static String riderFavoriteDriver(String driverId) =>
+      '/api/rider/drivers/$driverId/favorite';
+  static String riderDriverAvailability(String driverId) =>
+      '/api/rider/drivers/$driverId/availability';
   static String riderRateRide(String rideId) => '/api/rider/rides/$rideId/rate';
 
   // 9. Customer Referral Program Endpoints
@@ -73,25 +77,74 @@ class ApiEndpoints {
   // 10. Help, Support & AI Chat Endpoints
   static const String riderSupportCategories = '/api/rider/support/categories';
   static const String riderSupportTickets = '/api/rider/support/tickets';
-  static String riderSupportTicketDetail(String id) => '/api/rider/support/tickets/$id';
-  static String riderSupportTicketReply(String id) => '/api/rider/support/tickets/$id/reply';
+  static String riderSupportTicketDetail(String id) =>
+      '/api/rider/support/tickets/$id';
+  static String riderSupportTicketReply(String id) =>
+      '/api/rider/support/tickets/$id/reply';
   static const String riderSupportAiChat = '/api/rider/support/ai-chat';
 
   // 11. Promos & Offers Endpoints
   static const String riderPromosCatalog = '/api/rider/promos';
   static const String riderPromosValidate = '/api/rider/promos/validate';
 
-  // 12. Razorpay Payment Endpoints
-  static const String razorpayCreateOrder = '/api/rider/payment/razorpay/create-order';
+  // 12. Razorpay Payment, Wallet & Refund Endpoints
+  static const String razorpayCreateOrder =
+      '/api/rider/payment/razorpay/create-order';
   static const String razorpayVerify = '/api/rider/payment/razorpay/verify';
+  static String razorpayStatus(String orderId) =>
+      '/api/rider/payment/razorpay/status/$orderId';
+  static const String paymentHistory = '/api/rider/payment/history';
+  static const String razorpayRefund = '/api/rider/payment/razorpay/refund';
+
+  // Customer Wallet & Top-Up Endpoints
+  static const String walletRazorpayCreateOrder =
+      '/api/rider/wallet/razorpay/create-order';
+  static const String walletRazorpayVerify =
+      '/api/rider/wallet/razorpay/verify';
+  static const String walletBalance = '/api/rider/wallet';
+  static const String walletTransactions = '/api/rider/wallet/transactions';
 
   // 13. Saved Passengers Endpoints
   static const String riderPassengers = '/api/rider/passengers';
   static String riderPassengerDetail(String id) => '/api/rider/passengers/$id';
 
+  // 13.1 Emergency Contacts & SOS Endpoints
+  static const String emergencyContacts = '/api/rider/emergency-contacts';
+  static String emergencyContactDetail(String id) =>
+      '/api/rider/emergency-contacts/$id';
+  static String triggerSos(String rideId) => '/api/rider/rides/$rideId/sos';
+
+  // 13.2 Ride Invoice & Printable Receipt Endpoints
+  static String riderInvoice(String rideId) =>
+      '/api/rider/rides/$rideId/invoice';
+  static String riderInvoiceLink(String rideId) => '/api/rider/rides/$rideId/invoice-link';
+  static String riderInvoiceHtml(String rideId) =>
+      '$baseUrl/api/rider/rides/$rideId/invoice.html';
+
+  // 13.3 Ride Tip Endpoints (Optional Captain Tipping)
+  static String riderTip(String rideId) => '/api/rider/rides/$rideId/tip';
+  static String riderTipVerify(String rideId) =>
+      '/api/rider/rides/$rideId/tip/verify';
+
+  // 13.4 Lost Item Endpoints (Lost & Found Module)
+  static String riderReportLostItem(String rideId) =>
+      '/api/rider/rides/$rideId/lost-item';
+  static const String riderLostItems = '/api/rider/lost-items';
+
+  // 13.5 In-Ride Live Chat Endpoints (Uber / Rapido Style)
+  static String rideChat(String rideId) => '/api/rides/$rideId/chat';
+  static String rideChatRead(String rideId) => '/api/rides/$rideId/chat/read';
+  static const String rideChatQuickReplies = '/api/rides/chat/quick-replies?role=rider';
+
+  // 14. Notifications Endpoints
+  static const String notifications = '/api/notifications';
+  static String notificationRead(String id) => '/api/notifications/$id/read';
+  static const String notificationsReadAll = '/api/notifications/read-all';
+
   // Recent Places Endpoints
   static const String recentPlaces = '/api/places/recent';
-  static String recentPlaceFavorite(String id) => '/api/places/recent/$id/favorite';
+  static String recentPlaceFavorite(String id) =>
+      '/api/places/recent/$id/favorite';
   static String recentPlaceDetail(String id) => '/api/places/recent/$id';
 
   // Legacy compatibility aliases

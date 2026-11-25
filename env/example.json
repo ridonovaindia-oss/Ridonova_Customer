@@ -1,0 +1,4 @@
+{
+  "API_BASE_URL": "https://api.your-domain.com",
+  "RAZORPAY_KEY_ID": "rzp_live_xxxxxxxx"
+}

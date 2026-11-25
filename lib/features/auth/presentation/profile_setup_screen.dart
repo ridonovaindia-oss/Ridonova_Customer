@@ -6,9 +6,11 @@ import 'package:gap/gap.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/utils/app_image_utils.dart';
 import '../../../core/utils/app_snackbar.dart';
 import '../../home/presentation/main_dashboard_screen.dart';
 import '../providers/auth_provider.dart';
+import 'login_screen.dart';
 
 class ProfileSetupScreen extends ConsumerStatefulWidget {
   const ProfileSetupScreen({super.key});
@@ -162,10 +164,24 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authProvider);
+    final imageProvider = AppImageUtils.getImageProvider(_profilePhotoPath ?? _profilePhotoBase64 ?? _profilePhotoUrl);
 
     return Scaffold(
       backgroundColor: Colors.white,
       appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_ios_new_rounded, color: AppColors.textPrimary, size: 20),
+          onPressed: () {
+            if (Navigator.of(context).canPop()) {
+              Navigator.of(context).pop();
+            } else {
+              Navigator.of(context).pushAndRemoveUntil(
+                MaterialPageRoute(builder: (_) => const LoginScreen()),
+                (route) => false,
+              );
+            }
+          },
+        ),
         title: const Text(
           'Personal Details',
           style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.bold, fontSize: 18),
@@ -196,13 +212,9 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
                             color: AppColors.primary.withValues(alpha: 0.1),
                             shape: BoxShape.circle,
                             border: Border.all(color: AppColors.primary, width: 2),
-                            image: _profilePhotoPath != null
-                                ? DecorationImage(image: FileImage(File(_profilePhotoPath!)), fit: BoxFit.cover)
-                                : (_profilePhotoUrl != null ? DecorationImage(image: NetworkImage(_profilePhotoUrl!), fit: BoxFit.cover) : null),
+                            image: imageProvider != null ? DecorationImage(image: imageProvider, fit: BoxFit.cover) : null,
                           ),
-                          child: (_profilePhotoPath == null && _profilePhotoUrl == null)
-                              ? const Icon(Icons.person, size: 60, color: AppColors.primary)
-                              : null,
+                          child: imageProvider == null ? const Icon(Icons.person, size: 60, color: AppColors.primary) : null,
                         ),
                         Positioned(
                           bottom: 0,

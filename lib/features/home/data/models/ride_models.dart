@@ -1,3 +1,4 @@
+import 'package:flutter_polyline_points/flutter_polyline_points.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 import '../../providers/ride_provider.dart';
@@ -210,12 +211,33 @@ class CaptainModel {
   });
 
   factory CaptainModel.fromJson(Map<String, dynamic> json) {
+    String rawName = json['fullName']?.toString() ??
+        json['full_name']?.toString() ??
+        json['name']?.toString() ??
+        json['driverName']?.toString() ??
+        json['driver_name']?.toString() ??
+        '';
+    if (rawName.trim().isEmpty ||
+        rawName.trim().toLowerCase() == 'user' ||
+        rawName.trim().toLowerCase() == 'driver') {
+      rawName = 'Captain';
+    }
+
+    String rawPlate = json['vehicleNumber']?.toString() ??
+        json['vehicle_number']?.toString() ??
+        json['plateNumber']?.toString() ??
+        json['plate_number']?.toString() ??
+        '';
+    if (rawPlate.trim().toUpperCase() == 'UNKNOWN') {
+      rawPlate = '';
+    }
+
     return CaptainModel(
       id: json['id']?.toString() ?? json['_id']?.toString() ?? json['driverId']?.toString() ?? '',
-      name: json['fullName']?.toString() ?? json['name']?.toString() ?? json['driverName']?.toString() ?? 'Captain',
+      name: rawName,
       phone: json['phone']?.toString() ?? json['mobile']?.toString() ?? '',
       rating: (json['rating'] as num?)?.toDouble() ?? 4.8,
-      vehicleNumber: json['vehicleNumber']?.toString() ?? json['plateNumber']?.toString() ?? json['vehicle_number']?.toString() ?? '',
+      vehicleNumber: rawPlate,
       vehicleModel: json['vehicleModel']?.toString() ?? json['vehicleType']?.toString() ?? json['vehicle_model']?.toString() ?? '',
       currentLat: (json['currentLat'] ?? json['lat'] ?? json['latitude'] as num?)?.toDouble(),
       currentLng: (json['currentLng'] ?? json['lng'] ?? json['longitude'] as num?)?.toDouble(),
@@ -373,31 +395,71 @@ class RideModel {
       parsedType = RideType.cab;
     }
 
-    final pickupObj = map['pickup_address'] ?? map['pickup'];
-    final pickupAddressStr = pickupObj is Map ? (pickupObj['address']?.toString() ?? '') : (map['pickupAddress']?.toString() ?? '');
-    final pickupLatVal = pickupObj is Map ? (pickupObj['lat'] as num?)?.toDouble() : (map['pickupLat'] as num?)?.toDouble();
-    final pickupLngVal = pickupObj is Map ? (pickupObj['lng'] as num?)?.toDouble() : (map['pickupLng'] as num?)?.toDouble();
+    double? parseCoord(dynamic v) {
+      if (v is num) return v.toDouble();
+      if (v is String) return double.tryParse(v);
+      return null;
+    }
 
-    final dropObj = map['drop_address'] ?? map['drop'];
-    final dropAddressStr = dropObj is Map ? (dropObj['address']?.toString() ?? '') : (map['dropAddress']?.toString() ?? '');
-    final dropLatVal = dropObj is Map ? (dropObj['lat'] as num?)?.toDouble() : (map['dropLat'] as num?)?.toDouble();
-    final dropLngVal = dropObj is Map ? (dropObj['lng'] as num?)?.toDouble() : (map['dropLng'] as num?)?.toDouble();
+    final pickupMap = map['pickup'] is Map
+        ? map['pickup'] as Map
+        : (map['pickup_address'] is Map
+            ? map['pickup_address'] as Map
+            : (map['pickup_location'] is Map ? map['pickup_location'] as Map : null));
+    final pickupAddressStr = (pickupMap?['address'] ??
+            (map['pickup_address'] is String ? map['pickup_address'] : null) ??
+            map['pickupAddress'] ??
+            '')
+        .toString();
+    final pickupLatVal = parseCoord(pickupMap?['lat']) ??
+        parseCoord(map['pickup_lat']) ??
+        parseCoord(map['pickupLat']);
+    final pickupLngVal = parseCoord(pickupMap?['lng']) ??
+        parseCoord(map['pickup_lng']) ??
+        parseCoord(map['pickupLng']);
 
-    final driverJson = map['driver'] ?? map['captain'] ?? map['driverDetails'];
-    CaptainModel? parsedCaptain = driverJson != null && driverJson is Map<String, dynamic> ? CaptainModel.fromJson(driverJson) : null;
+    final dropMap = map['drop'] is Map
+        ? map['drop'] as Map
+        : (map['dropoff'] is Map
+            ? map['dropoff'] as Map
+            : (map['drop_address'] is Map
+                ? map['drop_address'] as Map
+                : (map['dropoff_location'] is Map ? map['dropoff_location'] as Map : null)));
+    final dropAddressStr = (dropMap?['address'] ??
+            (map['dropoff_address'] is String ? map['dropoff_address'] : null) ??
+            (map['drop_address'] is String ? map['drop_address'] : null) ??
+            map['dropAddress'] ??
+            map['dropoffAddress'] ??
+            '')
+        .toString();
+    final dropLatVal = parseCoord(dropMap?['lat']) ??
+        parseCoord(map['dropoff_lat']) ??
+        parseCoord(map['drop_lat']) ??
+        parseCoord(map['dropLat']);
+    final dropLngVal = parseCoord(dropMap?['lng']) ??
+        parseCoord(map['dropoff_lng']) ??
+        parseCoord(map['drop_lng']) ??
+        parseCoord(map['dropLng']);
+
+    final driverJson = map['captain'] is Map ? map['captain'] : (map['driver'] ?? map['driverDetails']);
+    CaptainModel? parsedCaptain = driverJson != null && driverJson is Map ? CaptainModel.fromJson(Map<String, dynamic>.from(driverJson)) : null;
 
     final driverLocJson = map['driverLocation'] ?? (driverJson is Map ? driverJson['location'] : null);
-    if (driverLocJson is Map && parsedCaptain != null) {
-      parsedCaptain = CaptainModel(
-        id: parsedCaptain.id,
-        name: parsedCaptain.name,
-        phone: parsedCaptain.phone,
-        rating: parsedCaptain.rating,
-        vehicleNumber: parsedCaptain.vehicleNumber,
-        vehicleModel: parsedCaptain.vehicleModel,
-        currentLat: (driverLocJson['lat'] ?? driverLocJson['latitude'] as num?)?.toDouble(),
-        currentLng: (driverLocJson['lng'] ?? driverLocJson['longitude'] as num?)?.toDouble(),
-      );
+    if (parsedCaptain != null && driverLocJson is Map) {
+      final dLat = parseCoord(driverLocJson['lat'] ?? driverLocJson['latitude']);
+      final dLng = parseCoord(driverLocJson['lng'] ?? driverLocJson['longitude']);
+      if (dLat != null && dLng != null) {
+        parsedCaptain = CaptainModel(
+          id: parsedCaptain.id,
+          name: parsedCaptain.name,
+          phone: parsedCaptain.phone,
+          rating: parsedCaptain.rating,
+          vehicleNumber: parsedCaptain.vehicleNumber,
+          vehicleModel: parsedCaptain.vehicleModel,
+          currentLat: dLat,
+          currentLng: dLng,
+        );
+      }
     }
 
     List<LatLng> rPoints = [];
@@ -408,6 +470,17 @@ class RideModel {
         final lng = (p['lng'] as num?)?.toDouble() ?? 0.0;
         return LatLng(lat, lng);
       }).toList();
+    } else {
+      final polylineStr = map['route_polyline']?.toString() ??
+          map['polyline']?.toString() ??
+          (routeJson is String ? routeJson : (routeJson is Map ? (routeJson['polyline']?.toString() ?? routeJson['overview_polyline']?.toString()) : null));
+      if (polylineStr != null && polylineStr.isNotEmpty) {
+        try {
+          final plugin = PolylinePoints();
+          final decoded = plugin.decodePolyline(polylineStr);
+          rPoints = decoded.map((p) => LatLng(p.latitude, p.longitude)).toList();
+        } catch (_) {}
+      }
     }
 
     final isForSomeoneElseVal =
@@ -553,13 +626,71 @@ class PlateVerifyRequest {
   Map<String, dynamic> toJson() => {'photoUrl': photoUrl};
 }
 
-/// Request payload for cancelling a ride with reason
+/// Model representing predefined cancellation reasons from backend
+class CancelReasonModel {
+  final String code;
+  final String label;
+
+  const CancelReasonModel({
+    required this.code,
+    required this.label,
+  });
+
+  factory CancelReasonModel.fromJson(Map<String, dynamic> json) {
+    return CancelReasonModel(
+      code: json['code']?.toString() ?? '',
+      label: json['label']?.toString() ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'code': code,
+    'label': label,
+  };
+}
+
+/// Request payload for cancelling a ride with reason and optional code
 class CancelRideRequest {
   final String reason;
+  final String? code;
 
-  CancelRideRequest({required this.reason});
+  CancelRideRequest({
+    required this.reason,
+    this.code,
+  });
 
-  Map<String, dynamic> toJson() => {'reason': reason};
+  Map<String, dynamic> toJson() => {
+    'reason': reason,
+    if (code != null && code!.isNotEmpty) 'code': code,
+  };
+}
+
+/// Maps a raw vehicle type string (e.g. "Bike", "Auto", "Mini", "Sedan", "SUV", "Cab")
+/// to its [RideType] category, or null if unrecognized.
+RideType? parseRideTypeOrNull(String? rawType) {
+  final typeStr = rawType?.trim().toLowerCase() ?? '';
+  if (typeStr.isEmpty) return null;
+  if (typeStr.contains('bike') ||
+      typeStr.contains('moto') ||
+      typeStr.contains('scooter') ||
+      typeStr.contains('two')) {
+    return RideType.bike;
+  }
+  if (typeStr.contains('auto') || typeStr.contains('rickshaw')) {
+    return RideType.auto;
+  }
+  if (typeStr.contains('cab') ||
+      typeStr.contains('car') ||
+      typeStr.contains('mini') ||
+      typeStr.contains('sedan') ||
+      typeStr.contains('suv') ||
+      typeStr.contains('hatchback') ||
+      typeStr.contains('prime') ||
+      typeStr.contains('luxury') ||
+      typeStr.contains('xl')) {
+    return RideType.cab;
+  }
+  return null;
 }
 
 class NearbyDriverModel {
@@ -583,15 +714,51 @@ class NearbyDriverModel {
     required this.rating,
   });
 
+  /// Returns true if this driver matches the user's currently selected vehicle category / type.
+  bool matchesSelection({
+    required RideType selectedRideType,
+    String? selectedVehicleTypeId,
+  }) {
+    if (selectedVehicleTypeId != null &&
+        selectedVehicleTypeId.isNotEmpty &&
+        vehicleTypeId.isNotEmpty) {
+      return vehicleTypeId == selectedVehicleTypeId;
+    }
+    final driverRideType = parseRideTypeOrNull(vehicleType);
+    if (driverRideType != null) {
+      return driverRideType == selectedRideType;
+    }
+    return selectedVehicleTypeId != null && selectedVehicleTypeId.isNotEmpty;
+  }
+
   factory NearbyDriverModel.fromJson(Map<String, dynamic> json) {
+    final rawVehicleType =
+        json['vehicleType'] ??
+        json['vehicleTypeName'] ??
+        json['vehicle_type'] ??
+        json['rideType'];
+    final vehicleTypeStr = rawVehicleType is Map
+        ? (rawVehicleType['name'] ?? rawVehicleType['type'] ?? '').toString()
+        : (rawVehicleType?.toString() ?? '');
+    final vehicleTypeIdStr =
+        json['vehicleTypeId']?.toString() ??
+        json['vehicle_type_id']?.toString() ??
+        (rawVehicleType is Map
+            ? (rawVehicleType['id'] ?? rawVehicleType['_id'] ?? '').toString()
+            : '');
+
     return NearbyDriverModel(
-      driverId: json['driverId']?.toString() ?? json['id']?.toString() ?? '',
+      driverId:
+          json['driverId']?.toString() ??
+          json['id']?.toString() ??
+          json['_id']?.toString() ??
+          '',
       latitude: (json['latitude'] ?? json['lat'] as num?)?.toDouble() ?? 0.0,
       longitude: (json['longitude'] ?? json['lng'] as num?)?.toDouble() ?? 0.0,
       heading: (json['heading'] as num?)?.toDouble() ?? 0.0,
       distanceKm: (json['distanceKm'] as num?)?.toDouble() ?? 0.0,
-      vehicleType: json['vehicleType']?.toString() ?? '',
-      vehicleTypeId: json['vehicleTypeId']?.toString() ?? '',
+      vehicleType: vehicleTypeStr,
+      vehicleTypeId: vehicleTypeIdStr,
       rating: (json['rating'] as num?)?.toDouble() ?? 4.8,
     );
   }
@@ -642,6 +809,7 @@ class RideHistoryItemModel {
   final String vehicleNumber;
   final String vehicleType;
   final double rating;
+  final double tipAmount;
 
   RideHistoryItemModel({
     required this.id,
@@ -659,6 +827,7 @@ class RideHistoryItemModel {
     required this.vehicleNumber,
     required this.vehicleType,
     required this.rating,
+    this.tipAmount = 0.0,
   });
 
   factory RideHistoryItemModel.fromJson(Map<String, dynamic> json) {
@@ -697,6 +866,10 @@ class RideHistoryItemModel {
       vehicleNumber: vehicleNumber,
       vehicleType: vehicleType,
       rating: rating,
+      tipAmount: (json['tipAmount'] as num?)?.toDouble() ??
+          (json['tip_amount'] as num?)?.toDouble() ??
+          (json['tip'] as num?)?.toDouble() ??
+          0.0,
     );
   }
 }
@@ -855,17 +1028,38 @@ class DriverLocationUpdate {
   });
 
   factory DriverLocationUpdate.fromJson(Map<String, dynamic> json) {
+    String? rawDriverName =
+        json['driverName']?.toString() ?? json['name']?.toString();
+    if (rawDriverName != null) {
+      final trimmed = rawDriverName.trim().toLowerCase();
+      if (trimmed.isEmpty ||
+          trimmed == 'user' ||
+          trimmed == 'driver' ||
+          trimmed == 'captain') {
+        rawDriverName = null;
+      }
+    }
+
+    String? rawPlate =
+        json['plateNumber']?.toString() ?? json['vehicleNumber']?.toString();
+    if (rawPlate != null) {
+      final trimmed = rawPlate.trim().toUpperCase();
+      if (trimmed.isEmpty || trimmed == 'UNKNOWN') {
+        rawPlate = null;
+      }
+    }
+
     return DriverLocationUpdate(
       rideId: json['rideId']?.toString() ?? '',
       driverId: json['driverId']?.toString() ?? json['id']?.toString() ?? '',
-      driverName: json['driverName']?.toString() ?? json['name']?.toString(),
+      driverName: rawDriverName,
       lat: (json['lat'] ?? json['latitude'] as num?)?.toDouble() ?? 0.0,
       lng: (json['lng'] ?? json['longitude'] as num?)?.toDouble() ?? 0.0,
       heading: (json['heading'] as num?)?.toDouble() ?? 0.0,
       speed: (json['speed'] as num?)?.toDouble() ?? 0.0,
       accuracy: (json['accuracy'] as num?)?.toDouble(),
       vehicleType: json['vehicleType']?.toString() ?? 'bike',
-      plateNumber: json['plateNumber']?.toString() ?? json['vehicleNumber']?.toString(),
+      plateNumber: rawPlate,
       timestamp: json['timestamp']?.toString(),
     );
   }

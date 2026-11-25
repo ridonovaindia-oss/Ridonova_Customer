@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../constants/app_colors.dart';
 
 class AppSnackBar {
+  static bool _isSchedulingShow = false;
+
   /// Show Success Flushbar
   static void showSuccess(
     BuildContext context, {
@@ -96,6 +98,9 @@ class AppSnackBar {
   }
 
   /// Internal builder method for another_flushbar
+  /// Defers pushing the FlushbarRoute to a post-frame callback on the root
+  /// Navigator so it NEVER collides with an in-progress Navigator.pop/push
+  /// (`!_debugLocked`) or gets popped when a dialog closes on the same tick.
   static void _showFlushbar(
     BuildContext context, {
     required String title,
@@ -105,41 +110,51 @@ class AppSnackBar {
     required Duration duration,
     required FlushbarPosition position,
   }) {
-    Flushbar(
-      titleText: Text(
-        title,
-        style: const TextStyle(
-          color: Colors.white,
-          fontWeight: FontWeight.bold,
-          fontSize: 16,
-        ),
-      ),
-      messageText: Text(
-        message,
-        style: const TextStyle(
-          color: Colors.white70,
-          fontSize: 14,
-        ),
-      ),
-      icon: Padding(
-        padding: const EdgeInsets.only(left: 8.0),
-        child: icon,
-      ),
-      duration: duration,
-      flushbarPosition: position,
-      flushbarStyle: FlushbarStyle.FLOATING,
-      margin: const EdgeInsets.all(12),
-      borderRadius: BorderRadius.circular(12),
-      backgroundColor: backgroundColor,
-      boxShadows: [
-        BoxShadow(
-          color: backgroundColor.withValues(alpha: 0.4),
-          offset: const Offset(0, 4),
-          blurRadius: 12,
-        ),
-      ],
-      dismissDirection: FlushbarDismissDirection.HORIZONTAL,
-      forwardAnimationCurve: Curves.easeOutBack,
-    ).show(context);
+    final navigator = Navigator.maybeOf(context, rootNavigator: true);
+    if (navigator == null || _isSchedulingShow) return;
+    _isSchedulingShow = true;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _isSchedulingShow = false;
+      if (!navigator.mounted) return;
+      try {
+        Flushbar(
+          titleText: Text(
+            title,
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.bold,
+              fontSize: 16,
+            ),
+          ),
+          messageText: Text(
+            message,
+            style: const TextStyle(
+              color: Colors.white70,
+              fontSize: 14,
+            ),
+          ),
+          icon: Padding(
+            padding: const EdgeInsets.only(left: 8.0),
+            child: icon,
+          ),
+          duration: duration,
+          flushbarPosition: position,
+          flushbarStyle: FlushbarStyle.FLOATING,
+          margin: const EdgeInsets.all(12),
+          borderRadius: BorderRadius.circular(12),
+          backgroundColor: backgroundColor,
+          boxShadows: [
+            BoxShadow(
+              color: backgroundColor.withValues(alpha: 0.4),
+              offset: const Offset(0, 4),
+              blurRadius: 12,
+            ),
+          ],
+          dismissDirection: FlushbarDismissDirection.HORIZONTAL,
+          forwardAnimationCurve: Curves.easeOutBack,
+        ).show(navigator.context);
+      } catch (_) {}
+    });
   }
 }

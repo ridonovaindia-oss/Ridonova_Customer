@@ -17,7 +17,7 @@ abstract class AuthRepository {
   Future<ApiResponse<LoginResponse>> resendOtp(Map<String, dynamic> body);
   Future<ApiResponse<UserModel>> getUserProfile();
   Future<ApiResponse<UserModel>> updateProfile(Map<String, dynamic> body);
-  Future<ApiResponse<bool>> updateFcmToken(String fcmToken);
+  Future<ApiResponse<FcmTokenResponse>> updateFcmToken(String fcmToken);
   Future<ApiResponse<bool>> deleteAccount({String? reason});
   Future<void> logout();
   Future<String?> getSavedToken();
@@ -110,11 +110,13 @@ class AuthRepositoryImpl implements AuthRepository {
   }
 
   @override
-  Future<ApiResponse<bool>> updateFcmToken(String fcmToken) async {
-    final response = await apiService.post<bool>(
+  Future<ApiResponse<FcmTokenResponse>> updateFcmToken(String fcmToken) async {
+    final response = await apiService.post<FcmTokenResponse>(
       ApiEndpoints.updateFcmToken,
       data: {'fcmToken': fcmToken},
-      fromJson: (json) => json['success'] ?? true,
+      fromJson: (json) => json is Map<String, dynamic>
+          ? FcmTokenResponse.fromJson(json)
+          : FcmTokenResponse(success: false, message: 'Invalid response'),
     );
     return response;
   }

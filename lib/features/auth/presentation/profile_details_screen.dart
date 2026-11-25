@@ -1,8 +1,12 @@
+import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gap/gap.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/utils/app_image_utils.dart';
 import '../../../core/utils/app_snackbar.dart';
 import '../providers/auth_provider.dart';
 
@@ -23,6 +27,8 @@ class _ProfileDetailsScreenState extends ConsumerState<ProfileDetailsScreen> {
   String _selectedGender = 'male';
   bool _isEditing = false;
   DateTime? _selectedDate;
+  String? _profilePhotoPath;
+  String? _profilePhotoBase64;
   String? _profilePhotoUrl;
 
   @override
@@ -48,6 +54,56 @@ class _ProfileDetailsScreenState extends ConsumerState<ProfileDetailsScreen> {
     _phoneController.dispose();
     _dobController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickImage(ImageSource source) async {
+    try {
+      final picker = ImagePicker();
+      final pickedFile = await picker.pickImage(source: source, imageQuality: 70);
+      if (pickedFile != null) {
+        final bytes = await File(pickedFile.path).readAsBytes();
+        final base64String = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+        setState(() {
+          _profilePhotoPath = pickedFile.path;
+          _profilePhotoBase64 = base64String;
+          _profilePhotoUrl = null;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        AppSnackBar.showError(context, title: 'Error', message: 'Failed to pick image: $e');
+      }
+    }
+  }
+
+  void _showImageSourceDialog() {
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (context) => SafeArea(
+        child: Wrap(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.camera_alt, color: AppColors.primary),
+              title: const Text('Take Photo from Camera', style: TextStyle(fontWeight: FontWeight.bold)),
+              onTap: () {
+                Navigator.of(context).pop();
+                _pickImage(ImageSource.camera);
+              },
+            ),
+            const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Icons.photo_library, color: AppColors.secondary),
+              title: const Text('Choose from Gallery', style: TextStyle(fontWeight: FontWeight.bold)),
+              onTap: () {
+                Navigator.of(context).pop();
+                _pickImage(ImageSource.gallery);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _selectDateOfBirth() async {
@@ -83,14 +139,17 @@ class _ProfileDetailsScreenState extends ConsumerState<ProfileDetailsScreen> {
   Future<void> _updateProfile() async {
     if (!_formKey.currentState!.validate()) return;
 
+    final photoValue = _profilePhotoBase64 ?? _profilePhotoUrl ?? '';
+
     final body = {
       'fullName': _fullNameController.text.trim(),
       if (_emailController.text.trim().isNotEmpty) 'email': _emailController.text.trim(),
       'gender': _selectedGender,
       if (_dobController.text.trim().isNotEmpty) 'dateOfBirth': _dobController.text.trim(),
-      'profilePhotoUrl': _profilePhotoUrl ?? '',
-      'profilePhoto': _profilePhotoUrl ?? '',
-      'image': _profilePhotoUrl ?? '',
+      'profilePhotoUrl': photoValue,
+      'profilePhoto': photoValue,
+      'image': photoValue,
+      if (_profilePhotoBase64 != null) 'base64Image': _profilePhotoBase64,
     };
 
     final success = await ref.read(authProvider.notifier).updateProfile(body);
@@ -99,7 +158,7 @@ class _ProfileDetailsScreenState extends ConsumerState<ProfileDetailsScreen> {
       setState(() {
         _isEditing = false;
       });
-      AppSnackBar.showSuccess(context, title: 'Profile Updated', message: 'Your profile details were updated successfully via PUT API!');
+      AppSnackBar.showSuccess(context, title: 'Profile Updated', message: 'Your profile details were updated successfully!');
     }
   }
 
@@ -107,6 +166,7 @@ class _ProfileDetailsScreenState extends ConsumerState<ProfileDetailsScreen> {
   Widget build(BuildContext context) {
     final authState = ref.watch(authProvider);
     final user = authState.user;
+    final imageProvider = AppImageUtils.getImageProvider(_profilePhotoPath ?? _profilePhotoBase64 ?? _profilePhotoUrl);
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -123,6 +183,19 @@ class _ProfileDetailsScreenState extends ConsumerState<ProfileDetailsScreen> {
           TextButton(
             onPressed: () {
               setState(() {
+                if (_isEditing) {
+                  final user = ref.read(authProvider).user;
+                  _fullNameController.text = user?.fullName ?? '';
+                  _emailController.text = user?.email ?? '';
+                  _phoneController.text = user?.phone ?? '';
+                  _dobController.text = user?.dateOfBirth ?? '';
+                  if (user?.gender != null && user!.gender!.isNotEmpty) {
+                    _selectedGender = user.gender!.toLowerCase();
+                  }
+                  _profilePhotoUrl = user?.profilePhoto;
+                  _profilePhotoPath = null;
+                  _profilePhotoBase64 = null;
+                }
                 _isEditing = !_isEditing;
               });
             },
@@ -152,21 +225,14 @@ class _ProfileDetailsScreenState extends ConsumerState<ProfileDetailsScreen> {
                   child: Row(
                     children: [
                       GestureDetector(
-                        onTap: _isEditing
-                            ? () {
-                                setState(() {
-                                  _profilePhotoUrl = 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200';
-                                });
-                                AppSnackBar.showSuccess(context, title: 'Photo', message: 'Profile photo updated');
-                              }
-                            : null,
+                        onTap: _isEditing ? _showImageSourceDialog : null,
                         child: Stack(
                           children: [
                             CircleAvatar(
                               radius: 36,
                               backgroundColor: AppColors.primary.withValues(alpha: 0.15),
-                              backgroundImage: _profilePhotoUrl != null ? NetworkImage(_profilePhotoUrl!) : null,
-                              child: _profilePhotoUrl == null
+                              backgroundImage: imageProvider,
+                              child: imageProvider == null
                                   ? Text(
                                       user?.fullName != null && user!.fullName!.isNotEmpty ? user.fullName![0].toUpperCase() : 'U',
                                       style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: AppColors.primary),
@@ -192,7 +258,7 @@ class _ProfileDetailsScreenState extends ConsumerState<ProfileDetailsScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              user?.fullName ?? 'Rahul Sharma',
+                              user?.fullName ?? 'Rider',
                               style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: AppColors.textPrimary),
                             ),
                             const Gap(4),
@@ -222,7 +288,7 @@ class _ProfileDetailsScreenState extends ConsumerState<ProfileDetailsScreen> {
                                     borderRadius: BorderRadius.circular(6),
                                   ),
                                   child: Text(
-                                    '${user?.totalRides ?? 12} Rides',
+                                    '${user?.totalRides ?? 0} Rides',
                                     style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: AppColors.primary),
                                   ),
                                 ),

@@ -20,14 +20,25 @@ class SocketService {
 
   final _locationUpdateController = StreamController<Map<String, dynamic>>.broadcast();
   final _rideStatusController = StreamController<Map<String, dynamic>>.broadcast();
+  final _lostItemUpdateController = StreamController<Map<String, dynamic>>.broadcast();
+  final _chatMessageController = StreamController<Map<String, dynamic>>.broadcast();
+  final _chatTypingController = StreamController<Map<String, dynamic>>.broadcast();
+  final _chatReadController = StreamController<Map<String, dynamic>>.broadcast();
+  final _walletUpdateController = StreamController<Map<String, dynamic>>.broadcast();
   final _connectionStateController = StreamController<bool>.broadcast();
 
   Stream<Map<String, dynamic>> get locationUpdates => _locationUpdateController.stream;
   Stream<Map<String, dynamic>> get rideStatusUpdates => _rideStatusController.stream;
+  Stream<Map<String, dynamic>> get lostItemUpdates => _lostItemUpdateController.stream;
+  Stream<Map<String, dynamic>> get chatMessageUpdates => _chatMessageController.stream;
+  Stream<Map<String, dynamic>> get chatTypingUpdates => _chatTypingController.stream;
+  Stream<Map<String, dynamic>> get chatReadUpdates => _chatReadController.stream;
+  Stream<Map<String, dynamic>> get walletUpdates => _walletUpdateController.stream;
   Stream<bool> get connectionState => _connectionStateController.stream;
 
   bool get isConnected => _socket?.connected ?? false;
   String? _currentJoinedRideId;
+  bool _isInitializing = false;
 
   SocketService({FlutterSecureStorage? secureStorage}) : _secureStorage = secureStorage ?? const FlutterSecureStorage();
 
@@ -37,32 +48,44 @@ class SocketService {
       print('⚡ [Socket] Socket already connected with ID: ${_socket!.id}');
       return;
     }
-
-    final token = await _secureStorage.read(key: AuthInterceptor.tokenKey);
-    final baseUrl = ApiEndpoints.baseUrl;
-
-    print('⚡ [Socket] Initializing Socket.IO connection to: $baseUrl (Token: ${token != null ? "Present" : "Missing"})');
+    if (_isInitializing) return;
+    _isInitializing = true;
 
     try {
-      _socket = socket_io.io(
-        baseUrl,
-        socket_io.OptionBuilder()
-            .setTransports(['websocket'])
-            .setAuth({'token': token ?? ''})
-            .enableAutoConnect()
-            .enableReconnection()
-            .setReconnectionAttempts(10)
-            .setReconnectionDelay(2000)
-            .build(),
-      );
+      // Clean up any stale disconnected socket instance before creating a fresh one
+      if (_socket != null) {
+        _socket!.dispose();
+        _socket = null;
+      }
+
+      final token = await _secureStorage.read(key: AuthInterceptor.tokenKey);
+      final baseUrl = ApiEndpoints.baseUrl;
+
+      print('⚡ [Socket] Initializing Socket.IO connection to: $baseUrl (Token: ${token != null ? "Present" : "Missing"})');
+
+      final optionsBuilder = socket_io.OptionBuilder()
+          .setTransports(['websocket', 'polling'])
+          .setAuth({'token': token ?? ''})
+          .setQuery({'token': token ?? ''})
+          .enableForceNew()
+          .enableAutoConnect()
+          .enableReconnection()
+          .setReconnectionAttempts(15)
+          .setReconnectionDelay(2000);
+
+      if (token != null && token.isNotEmpty) {
+        optionsBuilder.setExtraHeaders({'Authorization': 'Bearer $token'});
+      }
+
+      _socket = socket_io.io(baseUrl, optionsBuilder.build());
 
       _socket!.onConnect((_) {
         print('✅ [Socket] Rider Socket Connected! ID: ${_socket!.id}');
         _connectionStateController.add(true);
 
-        // Re-join active ride room if connection was interrupted
-        if (_currentJoinedRideId != null) {
-          joinRide(_currentJoinedRideId!);
+        // Re-join active ride room whenever connected/reconnected
+        if (_currentJoinedRideId != null && _currentJoinedRideId!.isNotEmpty) {
+          _emitJoinRide(_currentJoinedRideId!);
         }
       });
 
@@ -109,9 +132,73 @@ class SocketService {
       _socket!.on('ride:updated', handleStatusEvent);
       _socket!.on('ride_updated', handleStatusEvent);
 
+      // 3. Lost Item Real-Time Resolution Updates (`lost_item:updated`)
+      void handleLostItemEvent(dynamic data) {
+        if (data is Map<String, dynamic>) {
+          _lostItemUpdateController.add(data);
+        } else if (data is Map) {
+          _lostItemUpdateController.add(Map<String, dynamic>.from(data));
+        }
+      }
+      _socket!.on('lost_item:updated', handleLostItemEvent);
+      _socket!.on('lost_item_updated', handleLostItemEvent);
+
+      // 4. In-Ride Real-Time Chat Updates
+      void handleChatMessage(dynamic data) {
+        print('💬 [Socket] In-Ride Chat Message received: $data');
+        if (data is Map<String, dynamic>) {
+          _chatMessageController.add(data);
+        } else if (data is Map) {
+          _chatMessageController.add(Map<String, dynamic>.from(data));
+        }
+      }
+      _socket!.on('chat:message', handleChatMessage);
+      _socket!.on('chat_message', handleChatMessage);
+      _socket!.on('ride:chat_message', handleChatMessage);
+      _socket!.on('chat:new_message', handleChatMessage);
+      _socket!.on('new_message', handleChatMessage);
+      _socket!.on('receive_message', handleChatMessage);
+      _socket!.on('chatMessage', handleChatMessage);
+
+      void handleChatTyping(dynamic data) {
+        if (data is Map<String, dynamic>) {
+          _chatTypingController.add(data);
+        } else if (data is Map) {
+          _chatTypingController.add(Map<String, dynamic>.from(data));
+        }
+      }
+      _socket!.on('chat:typing', handleChatTyping);
+      _socket!.on('chat_typing', handleChatTyping);
+      _socket!.on('ride:chat_typing', handleChatTyping);
+
+      void handleChatRead(dynamic data) {
+        if (data is Map<String, dynamic>) {
+          _chatReadController.add(data);
+        } else if (data is Map) {
+          _chatReadController.add(Map<String, dynamic>.from(data));
+        }
+      }
+      _socket!.on('chat:read', handleChatRead);
+      _socket!.on('chat_read', handleChatRead);
+      _socket!.on('ride:chat_read', handleChatRead);
+      _socket!.on('chat:messages_read', handleChatRead);
+
+      // 5. Real-Time Rider Wallet Balance Updates (`rider_wallet_updated`)
+      void handleWalletUpdate(dynamic data) {
+        if (data is Map<String, dynamic>) {
+          _walletUpdateController.add(data);
+        } else if (data is Map) {
+          _walletUpdateController.add(Map<String, dynamic>.from(data));
+        }
+      }
+      _socket!.on('rider_wallet_updated', handleWalletUpdate);
+      _socket!.on('wallet:updated', handleWalletUpdate);
+
       _socket!.connect();
     } catch (e) {
       print('❌ [Socket] Failed to initialize socket: $e');
+    } finally {
+      _isInitializing = false;
     }
   }
 
@@ -122,15 +209,14 @@ class SocketService {
 
     if (_socket == null || !_socket!.connected) {
       print('⚡ [Socket] Socket not connected yet. Connecting before joining room for ride: $rideId');
-      initSocket().then((_) {
-        _emitJoinRide(rideId);
-      });
+      initSocket();
     } else {
       _emitJoinRide(rideId);
     }
   }
 
   void _emitJoinRide(String rideId) {
+    if (_socket == null || !_socket!.connected) return;
     print('🚀 [Socket Emit] Emitting join_ride for rideId: $rideId');
     _socket?.emit('join_ride', {'rideId': rideId});
   }
@@ -139,7 +225,9 @@ class SocketService {
   void leaveRide(String rideId) {
     if (rideId.isEmpty) return;
     print('🚪 [Socket Emit] Emitting leave_ride for rideId: $rideId');
-    _socket?.emit('leave_ride', {'rideId': rideId});
+    if (_socket?.connected == true) {
+      _socket?.emit('leave_ride', {'rideId': rideId});
+    }
     if (_currentJoinedRideId == rideId) {
       _currentJoinedRideId = null;
     }
@@ -151,6 +239,18 @@ class SocketService {
     print('🚀 [Socket Emit] Emitting cancel_ride for rideId: $rideId');
     _socket?.emit('cancel_ride', {'rideId': rideId, 'reason': reason ?? 'Rider cancelled'});
     _socket?.emit('rider:cancel_ride', {'rideId': rideId, 'reason': reason ?? 'Rider cancelled'});
+  }
+
+  /// Send real-time typing status to captain
+  void sendChatTyping(String rideId, bool isTyping) {
+    if (rideId.isEmpty || _socket?.connected != true) return;
+    _socket?.emit('chat:typing', {'rideId': rideId, 'isTyping': isTyping});
+  }
+
+  /// Mark chat messages as read via socket
+  void markChatRead(String rideId) {
+    if (rideId.isEmpty || _socket?.connected != true) return;
+    _socket?.emit('chat:read', {'rideId': rideId});
   }
 
   /// Disconnect socket client completely
@@ -166,6 +266,11 @@ class SocketService {
     disconnect();
     _locationUpdateController.close();
     _rideStatusController.close();
+    _lostItemUpdateController.close();
+    _chatMessageController.close();
+    _chatTypingController.close();
+    _chatReadController.close();
+    _walletUpdateController.close();
     _connectionStateController.close();
   }
 }

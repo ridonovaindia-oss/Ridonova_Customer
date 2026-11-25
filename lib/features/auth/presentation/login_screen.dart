@@ -55,6 +55,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   Future<void> _handleOtpVerification(String pin) async {
+    final authState = ref.read(authProvider);
+    if (authState.isBlocked) {
+      AppSnackBar.showError(
+        context,
+        title: 'Account Blocked',
+        message: 'Account temporarily blocked for 10 minutes due to 3 incorrect attempts.',
+      );
+      return;
+    }
+
     if (!_validateOtp()) return;
     final success = await ref.read(authProvider.notifier).verifyOtp(pin);
     if (!mounted) return;
@@ -63,11 +73,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       // If user is new (isNewUser == true), go to Profile Setup.
       // If user already exists (isNewUser == false), go directly to Main Dashboard (Home).
       if (user?.isNewUser == true) {
-        Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const ProfileSetupScreen()), (route) => false);
+        Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ProfileSetupScreen()));
       } else {
         Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const MainDashboardScreen()), (route) => false);
       }
     }
+  }
+
+  String _formatBlockedTimer(int seconds) {
+    final minutes = seconds ~/ 60;
+    final remainingSeconds = seconds % 60;
+    return '${minutes.toString().padLeft(2, '0')}:${remainingSeconds.toString().padLeft(2, '0')}';
   }
 
   @override
@@ -78,27 +94,36 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final defaultPinTheme = PinTheme(
       width: 48,
       height: 54,
-      textStyle: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: AppColors.textPrimary),
+      textStyle: TextStyle(
+        fontSize: 20,
+        fontWeight: FontWeight.bold,
+        color: authState.isBlocked ? Colors.grey.shade400 : AppColors.textPrimary,
+      ),
       decoration: BoxDecoration(
-        color: AppColors.background,
+        color: authState.isBlocked ? Colors.grey.shade100 : AppColors.background,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.grey.shade300),
+        border: Border.all(color: authState.isBlocked ? Colors.grey.shade300 : Colors.grey.shade300),
       ),
     );
 
     final focusedPinTheme = defaultPinTheme.copyWith(
       decoration: defaultPinTheme.decoration!.copyWith(
-        border: Border.all(color: AppColors.primary, width: 2),
-        boxShadow: [BoxShadow(color: AppColors.primary.withValues(alpha: 0.15), blurRadius: 8, offset: const Offset(0, 2))],
+        border: Border.all(color: authState.isBlocked ? Colors.grey.shade400 : AppColors.primary, width: 2),
+        boxShadow: authState.isBlocked
+            ? null
+            : [BoxShadow(color: AppColors.primary.withValues(alpha: 0.15), blurRadius: 8, offset: const Offset(0, 2))],
       ),
     );
 
     final submittedPinTheme = defaultPinTheme.copyWith(
       decoration: defaultPinTheme.decoration!.copyWith(
-        color: AppColors.primary.withValues(alpha: 0.08),
-        border: Border.all(color: AppColors.primary),
+        color: authState.isBlocked ? Colors.grey.shade200 : AppColors.primary.withValues(alpha: 0.08),
+        border: Border.all(color: authState.isBlocked ? Colors.grey.shade400 : AppColors.primary),
       ),
     );
+
+    final isCooldownActive = authState.resendCooldownSeconds > 0;
+    final isResendDisabled = authState.isLoading || isCooldownActive || authState.isBlocked;
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -211,13 +236,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   height: 54,
                   child: ElevatedButton(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primary,
+                      backgroundColor: authState.isBlocked ? Colors.grey.shade400 : AppColors.primary,
                       foregroundColor: Colors.white,
-                      elevation: 2,
-                      shadowColor: AppColors.primary.withValues(alpha: 0.4),
+                      elevation: authState.isBlocked ? 0 : 2,
+                      shadowColor: authState.isBlocked ? Colors.transparent : AppColors.primary.withValues(alpha: 0.4),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                     ),
-                    onPressed: authState.isLoading
+                    onPressed: (authState.isLoading || authState.isBlocked)
                         ? null
                         : () async {
                             if (_validateAndSendOtp()) {
@@ -245,15 +270,44 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   child: Pinput(
                     controller: _otpController,
                     length: 6,
+                    enabled: !authState.isBlocked && !authState.isLoading,
+                    readOnly: authState.isBlocked,
                     defaultPinTheme: defaultPinTheme,
                     focusedPinTheme: focusedPinTheme,
                     submittedPinTheme: submittedPinTheme,
-                    showCursor: true,
-                    onCompleted: _handleOtpVerification,
+                    showCursor: !authState.isBlocked,
+                    onCompleted: (pin) {
+                      if (!authState.isBlocked) {
+                        _handleOtpVerification(pin);
+                      }
+                    },
                   ),
                 ),
 
-                const Gap(28),
+                // Remaining attempts indicator before block (if < 3 attempts and not blocked)
+                if (!authState.isBlocked && authState.attemptsLeft < 3) ...[
+                  const Gap(12),
+                  Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: AppColors.error.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: AppColors.error.withValues(alpha: 0.2)),
+                      ),
+                      child: Text(
+                        '${authState.attemptsLeft} attempt${authState.attemptsLeft == 1 ? "" : "s"} remaining before lockout',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.error,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+
+                const Gap(24),
 
                 // Verify Button
                 SizedBox(
@@ -261,13 +315,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   height: 54,
                   child: ElevatedButton(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primary,
+                      backgroundColor: authState.isBlocked ? Colors.grey.shade400 : AppColors.primary,
                       foregroundColor: Colors.white,
-                      elevation: 2,
-                      shadowColor: AppColors.primary.withValues(alpha: 0.4),
+                      elevation: authState.isBlocked ? 0 : 2,
+                      shadowColor: authState.isBlocked ? Colors.transparent : AppColors.primary.withValues(alpha: 0.4),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                     ),
-                    onPressed: authState.isLoading ? null : () => _handleOtpVerification(_otpController.text),
+                    onPressed: (authState.isLoading || authState.isBlocked)
+                        ? null
+                        : () => _handleOtpVerification(_otpController.text),
                     child: authState.isLoading
                         ? const SizedBox(height: 22, width: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
                         : const Text('Verify & Proceed', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, letterSpacing: 0.5)),
@@ -281,12 +337,19 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     TextButton.icon(
-                      icon: const Icon(Icons.refresh, size: 18, color: AppColors.secondary),
-                      label: const Text(
-                        'Resend OTP',
-                        style: TextStyle(color: AppColors.secondary, fontWeight: FontWeight.bold),
+                      icon: Icon(
+                        Icons.refresh,
+                        size: 18,
+                        color: isResendDisabled ? Colors.grey.shade400 : AppColors.secondary,
                       ),
-                      onPressed: authState.isLoading
+                      label: Text(
+                        isCooldownActive ? 'Resend OTP in ${authState.resendCooldownSeconds}s' : 'Resend OTP',
+                        style: TextStyle(
+                          color: isResendDisabled ? Colors.grey.shade400 : AppColors.secondary,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      onPressed: isResendDisabled
                           ? null
                           : () async {
                               final success = await ref.read(authProvider.notifier).resendOtp();
@@ -307,6 +370,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         style: TextStyle(color: AppColors.textSecondary, fontWeight: FontWeight.w600),
                       ),
                       onPressed: () {
+                        ref.read(authProvider.notifier).resetOtpState();
                         setState(() {
                           _otpSent = false;
                           _otpController.clear();
@@ -317,7 +381,52 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 ),
               ],
 
-              if (authState.errorMessage != null) ...[
+              // Temporary 10-Minute Lockout Alert Banner
+              if (authState.isBlocked) ...[
+                const Gap(20),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AppColors.error.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: AppColors.error.withValues(alpha: 0.4), width: 1.5),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(Icons.lock_clock_outlined, color: AppColors.error, size: 24),
+                      const Gap(12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Account Temporarily Locked',
+                              style: TextStyle(
+                                color: AppColors.error,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 14,
+                              ),
+                            ),
+                            const Gap(4),
+                            Text(
+                              'Account temporarily blocked for 10 minutes due to 3 incorrect attempts.'
+                              '${authState.blockedSecondsRemaining > 0 ? " (Try again in ${_formatBlockedTimer(authState.blockedSecondsRemaining)})" : ""}',
+                              style: TextStyle(
+                                color: AppColors.error.withValues(alpha: 0.9),
+                                fontSize: 13,
+                                height: 1.3,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ] else if (authState.errorMessage != null) ...[
+                // Standard Error Message Banner (e.g. "Invalid OTP. X attempt(s) left.")
                 const Gap(20),
                 Container(
                   width: double.infinity,

@@ -7,6 +7,7 @@ import '../../../core/utils/app_snackbar.dart';
 import '../data/models/ride_models.dart';
 import '../data/repositories/ride_repository.dart';
 import '../providers/ride_provider.dart';
+import 'map_picker_screen.dart';
 import 'widgets/book_for_someone_else_sheet.dart';
 
 class LocationSearchScreen extends ConsumerStatefulWidget {
@@ -135,11 +136,7 @@ class _LocationSearchScreenState extends ConsumerState<LocationSearchScreen> {
               ),
               child: Row(
                 children: [
-                  Icon(
-                    isForSomeoneElse ? Icons.people : Icons.person,
-                    size: 16,
-                    color: AppColors.primary,
-                  ),
+                  Icon(isForSomeoneElse ? Icons.people : Icons.person, size: 16, color: AppColors.primary),
                   const Gap(6),
                   Text(
                     passengerLabel,
@@ -284,15 +281,37 @@ class _LocationSearchScreenState extends ConsumerState<LocationSearchScreen> {
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                       ),
                       icon: const Icon(Icons.map_outlined, color: AppColors.primary, size: 18),
-                      label: const Text('Map', style: TextStyle(fontWeight: FontWeight.bold)),
-                      onPressed: () {
-                        AppSnackBar.showSuccess(context, title: 'Map Picker', message: 'Pin location from map for $_activeField');
-                        // Simulate selecting a pinned location from map
-                        if (_activeField == 'pickup') {
-                          _pickupController.text = 'Connaught Place, New Delhi';
-                        } else {
-                          _dropController.text = 'IGI Airport Terminal 3, New Delhi';
-                          Navigator.of(context).pop();
+                      label: const Text('Choose on Map', style: TextStyle(fontWeight: FontWeight.bold)),
+                      onPressed: () async {
+                        final rideState = ref.read(rideProvider);
+                        final initialLatLng = _activeField == 'pickup'
+                            ? (rideState.pickupLocation ?? const LatLng(28.6139, 77.2090))
+                            : (rideState.dropLocation ?? rideState.pickupLocation ?? const LatLng(28.6139, 77.2090));
+
+                        final result = await Navigator.of(context).push<Map<String, dynamic>>(
+                          MaterialPageRoute(
+                            builder: (_) => MapPickerScreen(
+                              title: _activeField == 'pickup' ? 'Select Pickup Location' : 'Select Drop Location',
+                              initialLatLng: initialLatLng,
+                            ),
+                          ),
+                        );
+
+                        if (result != null && mounted) {
+                          final LatLng latLng = result['latLng'];
+                          final String address = result['address'];
+
+                          setState(() {
+                            if (_activeField == 'pickup') {
+                              _pickupController.text = address;
+                              ref.read(rideProvider.notifier).setPickupLocation(latLng, address);
+                              _activeField = 'drop'; // switch to drop automatically
+                            } else {
+                              _dropController.text = address;
+                              ref.read(rideProvider.notifier).setDropLocation(latLng, address);
+                              Navigator.of(context).pop(); // return to ride tab after selecting drop
+                            }
+                          });
                         }
                       },
                     ),

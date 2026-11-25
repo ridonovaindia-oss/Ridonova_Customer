@@ -12,7 +12,8 @@ void main() {
 
     expect(find.text('RIDONOVA'), findsOneWidget);
 
-    // Let the splash timer finish and transition
-    await tester.pumpAndSettle(const Duration(seconds: 3));
+    // Let the splash timer finish and transition (avoid pumpAndSettle due to repeating SpinKit animation)
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
   });
 }

@@ -34,6 +34,7 @@ class RideState {
   final String? passengerPhone;
   final String? passengerRelation;
   final List<SavedPassengerModel> savedPassengers;
+  final bool isFetchingLocation;
   final bool isSearchingLocation;
   final bool isCalculatingFare;
   final bool isBooking;
@@ -62,6 +63,7 @@ class RideState {
     this.passengerPhone,
     this.passengerRelation = 'Friend',
     this.savedPassengers = const [],
+    this.isFetchingLocation = true,
     this.isSearchingLocation = false,
     this.isCalculatingFare = false,
     this.isBooking = false,
@@ -76,6 +78,7 @@ class RideState {
     String? dropAddress,
     RideType? selectedRideType,
     String? selectedVehicleTypeId,
+    bool clearSelectedVehicleTypeId = false,
     String? promoCode,
     bool clearPromo = false,
     double? appliedDiscount,
@@ -97,6 +100,7 @@ class RideState {
     String? passengerRelation,
     bool clearPassenger = false,
     List<SavedPassengerModel>? savedPassengers,
+    bool? isFetchingLocation,
     bool? isSearchingLocation,
     bool? isCalculatingFare,
     bool? isBooking,
@@ -105,27 +109,48 @@ class RideState {
   }) {
     return RideState(
       pickupLocation: pickupLocation ?? this.pickupLocation,
-      dropLocation: clearDropLocation ? null : (dropLocation ?? this.dropLocation),
+      dropLocation: clearDropLocation
+          ? null
+          : (dropLocation ?? this.dropLocation),
       pickupAddress: pickupAddress ?? this.pickupAddress,
       dropAddress: clearDropLocation ? null : (dropAddress ?? this.dropAddress),
       selectedRideType: selectedRideType ?? this.selectedRideType,
-      selectedVehicleTypeId: clearCurrentRide ? null : (selectedVehicleTypeId ?? this.selectedVehicleTypeId),
+      selectedVehicleTypeId: (clearCurrentRide || clearSelectedVehicleTypeId)
+          ? null
+          : (selectedVehicleTypeId ?? this.selectedVehicleTypeId),
       promoCode: clearPromo ? null : (promoCode ?? this.promoCode),
-      appliedDiscount: clearPromo ? 0.0 : (appliedDiscount ?? this.appliedDiscount),
+      appliedDiscount: clearPromo
+          ? 0.0
+          : (appliedDiscount ?? this.appliedDiscount),
       estimatedFare: estimatedFare ?? this.estimatedFare,
       fareEstimates: fareEstimates ?? this.fareEstimates,
       locationSuggestions: locationSuggestions ?? this.locationSuggestions,
-      polylinePoints: clearDropLocation ? [] : (polylinePoints ?? this.polylinePoints),
+      polylinePoints: clearDropLocation
+          ? []
+          : (polylinePoints ?? this.polylinePoints),
       nearbyDrivers: nearbyDrivers ?? this.nearbyDrivers,
       currentRide: clearCurrentRide ? null : (currentRide ?? this.currentRide),
-      completedRide: clearCompletedRide ? null : (completedRide ?? this.completedRide),
-      liveDriverLocation: clearLiveDriverLocation ? null : (liveDriverLocation ?? this.liveDriverLocation),
-      selectedPaymentMethod: selectedPaymentMethod ?? this.selectedPaymentMethod,
-      isBookingForSomeoneElse: isBookingForSomeoneElse ?? this.isBookingForSomeoneElse,
-      passengerName: clearPassenger ? null : (passengerName ?? this.passengerName),
-      passengerPhone: clearPassenger ? null : (passengerPhone ?? this.passengerPhone),
-      passengerRelation: clearPassenger ? 'Friend' : (passengerRelation ?? this.passengerRelation),
+      completedRide: clearCompletedRide
+          ? null
+          : (completedRide ?? this.completedRide),
+      liveDriverLocation: clearLiveDriverLocation
+          ? null
+          : (liveDriverLocation ?? this.liveDriverLocation),
+      selectedPaymentMethod:
+          selectedPaymentMethod ?? this.selectedPaymentMethod,
+      isBookingForSomeoneElse:
+          isBookingForSomeoneElse ?? this.isBookingForSomeoneElse,
+      passengerName: clearPassenger
+          ? null
+          : (passengerName ?? this.passengerName),
+      passengerPhone: clearPassenger
+          ? null
+          : (passengerPhone ?? this.passengerPhone),
+      passengerRelation: clearPassenger
+          ? 'Friend'
+          : (passengerRelation ?? this.passengerRelation),
       savedPassengers: savedPassengers ?? this.savedPassengers,
+      isFetchingLocation: isFetchingLocation ?? this.isFetchingLocation,
       isSearchingLocation: isSearchingLocation ?? this.isSearchingLocation,
       isCalculatingFare: isCalculatingFare ?? this.isCalculatingFare,
       isBooking: isBooking ?? this.isBooking,
@@ -134,13 +159,22 @@ class RideState {
   }
 }
 
-final rideHistoryProvider = FutureProvider.family<RideHistoryResponse, String>((ref, type) async {
+final rideHistoryProvider = FutureProvider.family<RideHistoryResponse, String>((
+  ref,
+  type,
+) async {
   final repo = ref.watch(rideRepositoryProvider);
   final response = await repo.getRideHistory(type: type);
   if (response.isSuccess && response.data != null) {
     return response.data!;
   }
-  return RideHistoryResponse(rides: [], totalRides: 0, currentPage: 1, totalPages: 1, limit: 10);
+  return RideHistoryResponse(
+    rides: [],
+    totalRides: 0,
+    currentPage: 1,
+    totalPages: 1,
+    limit: 10,
+  );
 });
 
 class RideNotifier extends StateNotifier<RideState> {
@@ -150,8 +184,10 @@ class RideNotifier extends StateNotifier<RideState> {
   StreamSubscription? _locationSubscription;
   StreamSubscription? _statusSubscription;
   final Set<String> _handledCompletedRideIds = {};
+  int _nearbyDriversRequestSeq = 0;
 
-  RideNotifier(this._rideRepository, this._socketService, this._ref) : super(const RideState()) {
+  RideNotifier(this._rideRepository, this._socketService, this._ref)
+    : super(const RideState()) {
     _initSocketListeners();
     checkActiveRideOnStartup();
   }
@@ -169,23 +205,71 @@ class RideNotifier extends StateNotifier<RideState> {
 
       CaptainModel? updatedCaptain = state.currentRide?.captain;
       if (updatedCaptain != null) {
+        final existingName = updatedCaptain.name.trim();
+        final hasValidExistingName = existingName.isNotEmpty &&
+            existingName.toLowerCase() != 'captain' &&
+            existingName.toLowerCase() != 'driver' &&
+            existingName.toLowerCase() != 'user';
+
+        final incomingName = locationUpdate.driverName?.trim();
+        final hasValidIncomingName = incomingName != null &&
+            incomingName.isNotEmpty &&
+            incomingName.toLowerCase() != 'captain' &&
+            incomingName.toLowerCase() != 'driver' &&
+            incomingName.toLowerCase() != 'user';
+
+        final resolvedName = hasValidExistingName
+            ? existingName
+            : (hasValidIncomingName
+                ? incomingName
+                : (existingName.isNotEmpty ? existingName : 'Captain'));
+
+        final existingPlate = updatedCaptain.vehicleNumber.trim();
+        final hasValidExistingPlate = existingPlate.isNotEmpty &&
+            existingPlate.toUpperCase() != 'UNKNOWN';
+
+        final incomingPlate = locationUpdate.plateNumber?.trim();
+        final hasValidIncomingPlate = incomingPlate != null &&
+            incomingPlate.isNotEmpty &&
+            incomingPlate.toUpperCase() != 'UNKNOWN';
+
+        final resolvedPlate = hasValidExistingPlate
+            ? existingPlate
+            : (hasValidIncomingPlate ? incomingPlate : existingPlate);
+
         updatedCaptain = CaptainModel(
-          id: updatedCaptain.id.isNotEmpty ? updatedCaptain.id : locationUpdate.driverId,
-          name: updatedCaptain.name != 'Captain' ? updatedCaptain.name : (locationUpdate.driverName ?? 'Captain'),
+          id: updatedCaptain.id.isNotEmpty
+              ? updatedCaptain.id
+              : locationUpdate.driverId,
+          name: resolvedName,
           phone: updatedCaptain.phone,
           rating: updatedCaptain.rating,
-          vehicleNumber: locationUpdate.plateNumber ?? updatedCaptain.vehicleNumber,
-          vehicleModel: updatedCaptain.vehicleModel,
+          vehicleNumber: resolvedPlate,
+          vehicleModel: updatedCaptain.vehicleModel.isNotEmpty
+              ? updatedCaptain.vehicleModel
+              : locationUpdate.vehicleType,
           currentLat: locationUpdate.lat,
           currentLng: locationUpdate.lng,
         );
       } else {
+        final incomingName = locationUpdate.driverName?.trim();
+        final hasValidIncomingName = incomingName != null &&
+            incomingName.isNotEmpty &&
+            incomingName.toLowerCase() != 'captain' &&
+            incomingName.toLowerCase() != 'driver' &&
+            incomingName.toLowerCase() != 'user';
+
+        final incomingPlate = locationUpdate.plateNumber?.trim();
+        final hasValidIncomingPlate = incomingPlate != null &&
+            incomingPlate.isNotEmpty &&
+            incomingPlate.toUpperCase() != 'UNKNOWN';
+
         updatedCaptain = CaptainModel(
           id: locationUpdate.driverId,
-          name: locationUpdate.driverName ?? 'Captain',
+          name: hasValidIncomingName ? incomingName : 'Captain',
           phone: '',
           rating: 4.8,
-          vehicleNumber: locationUpdate.plateNumber ?? '',
+          vehicleNumber: hasValidIncomingPlate ? incomingPlate : '',
           vehicleModel: locationUpdate.vehicleType,
           currentLat: locationUpdate.lat,
           currentLng: locationUpdate.lng,
@@ -212,16 +296,25 @@ class RideNotifier extends StateNotifier<RideState> {
         );
       }
 
-      state = state.copyWith(liveDriverLocation: locationUpdate, currentRide: updatedRide);
+      state = state.copyWith(
+        liveDriverLocation: locationUpdate,
+        currentRide: updatedRide,
+      );
     });
 
     _statusSubscription = _socketService.rideStatusUpdates.listen((data) {
       print('🔄 [RideNotifier] Ride status update: $data');
-      final rideId = data['rideId']?.toString() ?? data['id']?.toString() ?? state.currentRide?.rideId ?? '';
+      final rideId =
+          data['rideId']?.toString() ??
+          data['id']?.toString() ??
+          state.currentRide?.rideId ??
+          '';
 
       final rideData = data['ride'] is Map<String, dynamic>
           ? data['ride'] as Map<String, dynamic>
-          : (data['data'] is Map<String, dynamic> ? data['data'] as Map<String, dynamic> : data);
+          : (data['data'] is Map<String, dynamic>
+                ? data['data'] as Map<String, dynamic>
+                : data);
 
       final rawStatus =
           rideData['status']?.toString() ??
@@ -233,13 +326,22 @@ class RideNotifier extends StateNotifier<RideState> {
           data['state']?.toString() ??
           data['event']?.toString() ??
           data['type']?.toString();
-      final otpCode = rideData['otp']?.toString() ?? rideData['otp_code']?.toString() ?? data['otp']?.toString() ?? data['otp_code']?.toString();
+      final otpCode =
+          rideData['otp']?.toString() ??
+          rideData['otp_code']?.toString() ??
+          data['otp']?.toString() ??
+          data['otp_code']?.toString();
 
       final parsedStatus = parseRideStatus(rawStatus);
 
       // Guard: ignore events meant for a different ride
-      if (state.currentRide != null && rideId.isNotEmpty && state.currentRide!.rideId.isNotEmpty && rideId != state.currentRide!.rideId) {
-        print("⚠️ [RideNotifier] Status update for $rideId ignored because active ride is ${state.currentRide!.rideId}");
+      if (state.currentRide != null &&
+          rideId.isNotEmpty &&
+          state.currentRide!.rideId.isNotEmpty &&
+          rideId != state.currentRide!.rideId) {
+        print(
+          "⚠️ [RideNotifier] Status update for $rideId ignored because active ride is ${state.currentRide!.rideId}",
+        );
         return;
       }
 
@@ -248,12 +350,16 @@ class RideNotifier extends StateNotifier<RideState> {
         stopActiveRidePolling();
         _invalidateRideHistory();
         if (_handledCompletedRideIds.contains(rideId)) {
-          print('⚠️ [Socket] Completion for $rideId already handled. Ignoring repeat trigger.');
+          print(
+            '⚠️ [Socket] Completion for $rideId already handled. Ignoring repeat trigger.',
+          );
           state = state.copyWith(clearCurrentRide: true);
           return;
         }
         _handledCompletedRideIds.add(rideId);
-        print('🎉 [Socket] Ride completed! Setting completedRide & clearing currentRide.');
+        print(
+          '🎉 [Socket] Ride completed! Setting completedRide & clearing currentRide.',
+        );
         final completedModel =
             state.currentRide ??
             RideModel(
@@ -312,9 +418,42 @@ class RideNotifier extends StateNotifier<RideState> {
             createdAt: existing.createdAt,
           );
           state = state.copyWith(currentRide: updatedRide);
+          if (parsedStatus == RideStatus.accepted ||
+              parsedStatus == RideStatus.arrived) {
+            fetchDriverProfile(rideId);
+            if ((updatedRide.otp ?? '').isEmpty) {
+              refreshRideOtp(rideId);
+            }
+          }
         }
       }
     });
+  }
+
+  /// Fetch the start-ride OTP from the server (GET /api/rider/rides/:id/otp) when an event arrived without it
+  Future<void> refreshRideOtp(String rideId) async {
+    final res = await _rideRepository.getRideOtp(rideId);
+    final otp = res.data ?? '';
+    final current = state.currentRide;
+    if (!res.isSuccess || otp.isEmpty || current == null || current.rideId != rideId) return;
+    state = state.copyWith(
+      currentRide: RideModel(
+        rideId: current.rideId,
+        status: current.status,
+        pickupAddress: current.pickupAddress,
+        pickupLat: current.pickupLat,
+        pickupLng: current.pickupLng,
+        dropAddress: current.dropAddress,
+        dropLat: current.dropLat,
+        dropLng: current.dropLng,
+        rideType: current.rideType,
+        fare: current.fare,
+        otp: otp,
+        captain: current.captain,
+        routePoints: current.routePoints,
+        createdAt: current.createdAt,
+      ),
+    );
   }
 
   Future<void> checkActiveRideOnStartup() async {
@@ -322,8 +461,11 @@ class RideNotifier extends StateNotifier<RideState> {
     final response = await _rideRepository.getActiveRide();
     if (response.isSuccess && response.data != null) {
       final ride = response.data!;
-      print('🚀 [Startup Check] Found active ride: #${ride.rideId}, status: ${ride.status}');
-      if (ride.status == RideStatus.completed || ride.status == RideStatus.cancelled) {
+      print(
+        '🚀 [Startup Check] Found active ride: #${ride.rideId}, status: ${ride.status}',
+      );
+      if (ride.status == RideStatus.completed ||
+          ride.status == RideStatus.cancelled) {
         if (ride.status == RideStatus.completed) {
           _handledCompletedRideIds.add(ride.rideId);
         }
@@ -333,13 +475,47 @@ class RideNotifier extends StateNotifier<RideState> {
           clearPromo: true,
           clearLiveDriverLocation: true,
           fareEstimates: [],
-          nearbyDrivers: [],
           polylinePoints: [],
         );
+        if (state.pickupLocation != null && state.nearbyDrivers.isEmpty) {
+          unawaited(fetchNearbyDrivers());
+        }
       } else {
-        state = state.copyWith(currentRide: ride, polylinePoints: ride.routePoints);
+        final restoredDriverLoc = (ride.captain?.currentLat != null &&
+                ride.captain?.currentLng != null)
+            ? DriverLocationUpdate(
+                rideId: ride.rideId,
+                driverId: ride.captain!.id,
+                driverName: ride.captain!.name,
+                lat: ride.captain!.currentLat!,
+                lng: ride.captain!.currentLng!,
+                vehicleType: ride.rideType.name,
+                plateNumber: ride.captain!.vehicleNumber,
+              )
+            : state.liveDriverLocation;
+        final restoredPolyline = ride.routePoints.length > 2
+            ? ride.routePoints
+            : state.polylinePoints;
+
+        state = state.copyWith(
+          currentRide: ride,
+          polylinePoints: restoredPolyline,
+          liveDriverLocation: restoredDriverLoc,
+        );
         _socketService.joinRide(ride.rideId);
         startActiveRidePolling();
+        if (state.polylinePoints.length <= 2) {
+          fetchRouteForActiveRide(ride);
+        }
+        if ((ride.captain == null ||
+                ride.captain!.name == 'Captain' ||
+                ride.captain!.name.toLowerCase() == 'user' ||
+                ride.captain!.name.toLowerCase() == 'driver') &&
+            (ride.status == RideStatus.accepted ||
+                ride.status == RideStatus.arrived ||
+                ride.status == RideStatus.inProgress)) {
+          fetchDriverProfile(ride.rideId);
+        }
       }
     } else {
       print('🚀 [Startup Check] No active ride found on startup.');
@@ -349,37 +525,93 @@ class RideNotifier extends StateNotifier<RideState> {
         clearPromo: true,
         clearLiveDriverLocation: true,
         fareEstimates: [],
-        nearbyDrivers: [],
         polylinePoints: [],
       );
+      if (state.pickupLocation != null && state.nearbyDrivers.isEmpty) {
+        unawaited(fetchNearbyDrivers());
+      }
     }
   }
 
+  void setFetchingLocation(bool isFetching) {
+    state = state.copyWith(isFetchingLocation: isFetching);
+  }
+
   void setPickupLocation(LatLng location, String address) {
-    state = state.copyWith(pickupLocation: location, pickupAddress: address);
-    calculateFare();
+    state = state.copyWith(
+      pickupLocation: location,
+      pickupAddress: address,
+      isFetchingLocation: false,
+    );
+    if (state.dropLocation != null) {
+      calculateFare();
+    } else {
+      fetchNearbyDrivers(location: location);
+    }
+  }
+
+  /// Fetch nearby online drivers around pickup (filtered by vehicleTypeId when selected).
+  Future<void> fetchNearbyDrivers({
+    LatLng? location,
+    String? vehicleTypeId,
+  }) async {
+    final targetLocation = location ?? state.pickupLocation;
+    if (targetLocation == null || state.currentRide != null) return;
+
+    final requestSeq = ++_nearbyDriversRequestSeq;
+    final effectiveVehicleTypeId = vehicleTypeId ?? state.selectedVehicleTypeId;
+
+    try {
+      final response = await _rideRepository.getNearbyDrivers(
+        NearbyDriversRequest(
+          lat: targetLocation.latitude,
+          lng: targetLocation.longitude,
+          vehicleTypeId: effectiveVehicleTypeId,
+        ),
+      );
+
+      if (!mounted ||
+          requestSeq != _nearbyDriversRequestSeq ||
+          state.currentRide != null) {
+        return;
+      }
+
+      if (response.isSuccess && response.data != null) {
+        state = state.copyWith(nearbyDrivers: response.data!);
+      }
+    } catch (_) {}
   }
 
   /// Reverse geocodes coordinates and updates pickup location & detailed address
   Future<void> updatePickupFromCoordinates(LatLng location) async {
-    state = state.copyWith(pickupLocation: location);
+    state = state.copyWith(pickupLocation: location, isFetchingLocation: true);
+    unawaited(fetchNearbyDrivers(location: location));
     try {
-      final placemarks = await placemarkFromCoordinates(location.latitude, location.longitude);
+      final placemarks = await placemarkFromCoordinates(
+        location.latitude,
+        location.longitude,
+      );
       if (placemarks.isNotEmpty) {
         final place = placemarks.first;
         final List<String> addressComponents = [];
 
-        if (place.street != null && place.street!.isNotEmpty && place.street != place.name) {
+        if (place.street != null &&
+            place.street!.isNotEmpty &&
+            place.street != place.name) {
           addressComponents.add(place.street!);
         } else if (place.name != null && place.name!.isNotEmpty) {
           addressComponents.add(place.name!);
         }
 
-        if (place.subLocality != null && place.subLocality!.isNotEmpty && !addressComponents.contains(place.subLocality)) {
+        if (place.subLocality != null &&
+            place.subLocality!.isNotEmpty &&
+            !addressComponents.contains(place.subLocality)) {
           addressComponents.add(place.subLocality!);
         }
 
-        if (place.locality != null && place.locality!.isNotEmpty && !addressComponents.contains(place.locality)) {
+        if (place.locality != null &&
+            place.locality!.isNotEmpty &&
+            !addressComponents.contains(place.locality)) {
           addressComponents.add(place.locality!);
         }
 
@@ -389,7 +621,9 @@ class RideNotifier extends StateNotifier<RideState> {
           addressComponents.add(place.subAdministrativeArea!);
         }
 
-        if (place.administrativeArea != null && place.administrativeArea!.isNotEmpty && !addressComponents.contains(place.administrativeArea)) {
+        if (place.administrativeArea != null &&
+            place.administrativeArea!.isNotEmpty &&
+            !addressComponents.contains(place.administrativeArea)) {
           addressComponents.add(place.administrativeArea!);
         }
 
@@ -397,7 +631,9 @@ class RideNotifier extends StateNotifier<RideState> {
           addressComponents.add(place.postalCode!);
         }
 
-        if (place.country != null && place.country!.isNotEmpty && !addressComponents.contains(place.country)) {
+        if (place.country != null &&
+            place.country!.isNotEmpty &&
+            !addressComponents.contains(place.country)) {
           addressComponents.add(place.country!);
         }
 
@@ -405,12 +641,23 @@ class RideNotifier extends StateNotifier<RideState> {
             ? addressComponents.join(', ')
             : '${location.latitude.toStringAsFixed(4)}, ${location.longitude.toStringAsFixed(4)}';
 
-        state = state.copyWith(pickupAddress: fullAddress);
+        state = state.copyWith(
+          pickupAddress: fullAddress,
+          isFetchingLocation: false,
+        );
       } else {
-        state = state.copyWith(pickupAddress: '${location.latitude.toStringAsFixed(4)}, ${location.longitude.toStringAsFixed(4)}');
+        state = state.copyWith(
+          pickupAddress:
+              '${location.latitude.toStringAsFixed(4)}, ${location.longitude.toStringAsFixed(4)}',
+          isFetchingLocation: false,
+        );
       }
     } catch (_) {
-      state = state.copyWith(pickupAddress: '${location.latitude.toStringAsFixed(4)}, ${location.longitude.toStringAsFixed(4)}');
+      state = state.copyWith(
+        pickupAddress:
+            '${location.latitude.toStringAsFixed(4)}, ${location.longitude.toStringAsFixed(4)}',
+        isFetchingLocation: false,
+      );
     }
   }
 
@@ -420,22 +667,44 @@ class RideNotifier extends StateNotifier<RideState> {
   }
 
   void clearDropLocation() {
-    state = state.copyWith(clearDropLocation: true, fareEstimates: [], selectedVehicleTypeId: null);
+    state = state.copyWith(
+      clearDropLocation: true,
+      fareEstimates: [],
+      clearSelectedVehicleTypeId: true,
+    );
+    fetchNearbyDrivers();
   }
 
   void selectRideType(RideType type) {
     double fare = state.estimatedFare;
-    final match = state.fareEstimates.where((e) => e.rideType == type).firstOrNull;
+    final match = state.fareEstimates
+        .where((e) => e.rideType == type)
+        .firstOrNull;
     if (match != null) {
       fare = match.fare;
-      state = state.copyWith(selectedRideType: type, selectedVehicleTypeId: match.vehicleTypeId, estimatedFare: fare);
+      state = state.copyWith(
+        selectedRideType: type,
+        selectedVehicleTypeId: match.vehicleTypeId,
+        estimatedFare: fare,
+      );
+      fetchNearbyDrivers(vehicleTypeId: match.vehicleTypeId);
     } else {
-      state = state.copyWith(selectedRideType: type, estimatedFare: fare);
+      state = state.copyWith(
+        selectedRideType: type,
+        clearSelectedVehicleTypeId: true,
+        estimatedFare: fare,
+      );
+      fetchNearbyDrivers();
     }
   }
 
   void selectVehicle(String vehicleTypeId, RideType type, double fare) {
-    state = state.copyWith(selectedVehicleTypeId: vehicleTypeId, selectedRideType: type, estimatedFare: fare);
+    state = state.copyWith(
+      selectedVehicleTypeId: vehicleTypeId,
+      selectedRideType: type,
+      estimatedFare: fare,
+    );
+    fetchNearbyDrivers(vehicleTypeId: vehicleTypeId);
   }
 
   void setPromoCode(String? code, {double discount = 0.0}) {
@@ -491,7 +760,9 @@ class RideNotifier extends StateNotifier<RideState> {
   Future<bool> deleteSavedPassenger(String id) async {
     final response = await _rideRepository.deleteSavedPassenger(id);
     if (response.isSuccess) {
-      final updatedList = state.savedPassengers.where((p) => p.id != id).toList();
+      final updatedList = state.savedPassengers
+          .where((p) => p.id != id)
+          .toList();
       state = state.copyWith(savedPassengers: updatedList);
       return true;
     }
@@ -507,14 +778,24 @@ class RideNotifier extends StateNotifier<RideState> {
 
     state = state.copyWith(isSearchingLocation: true);
 
-    final request = SearchLocationRequest(query: query, latitude: state.pickupLocation?.latitude, longitude: state.pickupLocation?.longitude);
+    final request = SearchLocationRequest(
+      query: query,
+      latitude: state.pickupLocation?.latitude,
+      longitude: state.pickupLocation?.longitude,
+    );
 
     final response = await _rideRepository.searchLocations(request);
 
     if (response.isSuccess && response.data != null) {
-      state = state.copyWith(isSearchingLocation: false, locationSuggestions: response.data!);
+      state = state.copyWith(
+        isSearchingLocation: false,
+        locationSuggestions: response.data!,
+      );
     } else {
-      state = state.copyWith(isSearchingLocation: false, errorMessage: response.message);
+      state = state.copyWith(
+        isSearchingLocation: false,
+        errorMessage: response.message,
+      );
     }
   }
 
@@ -532,14 +813,21 @@ class RideNotifier extends StateNotifier<RideState> {
     );
 
     final routeRequest = RouteRequest(
-      origin: RoutePoint(lat: state.pickupLocation!.latitude, lng: state.pickupLocation!.longitude),
-      destination: RoutePoint(lat: state.dropLocation!.latitude, lng: state.dropLocation!.longitude),
+      origin: RoutePoint(
+        lat: state.pickupLocation!.latitude,
+        lng: state.pickupLocation!.longitude,
+      ),
+      destination: RoutePoint(
+        lat: state.dropLocation!.latitude,
+        lng: state.dropLocation!.longitude,
+      ),
     );
 
+    final requestedVehicleTypeId = state.selectedVehicleTypeId;
     final nearbyDriversRequest = NearbyDriversRequest(
       lat: state.pickupLocation!.latitude,
       lng: state.pickupLocation!.longitude,
-      vehicleTypeId: state.selectedVehicleTypeId,
+      vehicleTypeId: requestedVehicleTypeId,
     );
 
     final results = await Future.wait([
@@ -559,12 +847,14 @@ class RideNotifier extends StateNotifier<RideState> {
         try {
           final polylinePointsPlugin = PolylinePoints();
           final result = polylinePointsPlugin.decodePolyline(polylineStr);
-          decodedPoints = result.map((p) => LatLng(p.latitude, p.longitude)).toList();
+          decodedPoints = result
+              .map((p) => LatLng(p.latitude, p.longitude))
+              .toList();
         } catch (_) {}
       }
     }
 
-    List<NearbyDriverModel> nearbyDrivers = [];
+    List<NearbyDriverModel> nearbyDrivers = state.nearbyDrivers;
     if (driversResponse.isSuccess && driversResponse.data != null) {
       nearbyDrivers = driversResponse.data!;
     }
@@ -572,10 +862,17 @@ class RideNotifier extends StateNotifier<RideState> {
     if (fareResponse.isSuccess && fareResponse.data != null) {
       final estimates = fareResponse.data!;
       final firstEstimate = estimates.isNotEmpty ? estimates.first : null;
-      final selectedId = state.selectedVehicleTypeId ?? firstEstimate?.vehicleTypeId;
-      final match = estimates.where((e) => e.vehicleTypeId == selectedId).firstOrNull ?? firstEstimate;
+      final matchById = state.selectedVehicleTypeId != null
+          ? estimates
+              .where((e) => e.vehicleTypeId == state.selectedVehicleTypeId)
+              .firstOrNull
+          : null;
+      final matchByType = estimates
+          .where((e) => e.rideType == state.selectedRideType)
+          .firstOrNull;
+      final match = matchById ?? matchByType ?? firstEstimate;
       final selectedFare = match?.fare ?? 45.0;
-      final selectedType = match?.rideType ?? RideType.bike;
+      final selectedType = match?.rideType ?? state.selectedRideType;
       final selectedVehicleId = match?.vehicleTypeId;
 
       state = state.copyWith(
@@ -587,57 +884,105 @@ class RideNotifier extends StateNotifier<RideState> {
         polylinePoints: decodedPoints,
         nearbyDrivers: nearbyDrivers,
       );
+
+      if (selectedVehicleId != null &&
+          selectedVehicleId.isNotEmpty &&
+          selectedVehicleId != requestedVehicleTypeId) {
+        unawaited(fetchNearbyDrivers(vehicleTypeId: selectedVehicleId));
+      }
     } else {
-      state = state.copyWith(isCalculatingFare: false, polylinePoints: decodedPoints, nearbyDrivers: nearbyDrivers);
+      state = state.copyWith(
+        isCalculatingFare: false,
+        polylinePoints: decodedPoints,
+        nearbyDrivers: nearbyDrivers,
+      );
     }
   }
 
   /// Send ride booking request to API
   Future<bool> bookRide({String? favoriteDriverId}) async {
     if (state.pickupLocation == null || state.dropLocation == null) {
-      state = state.copyWith(errorMessage: 'Please select both pickup and drop location.');
+      state = state.copyWith(
+        errorMessage: 'Please select both pickup and drop location.',
+      );
       return false;
     }
 
     state = state.copyWith(isBooking: true, errorMessage: null);
 
-    final match =
-        state.fareEstimates.where((e) => e.vehicleTypeId == state.selectedVehicleTypeId).firstOrNull ?? state.fareEstimates.firstOrNull;
-    final vehicleTypeId = match?.vehicleTypeId ?? 'c3fbfe46-b6b8-43d7-bb25-ab77582b1897';
+    try {
+      final match =
+          state.fareEstimates
+              .where((e) => e.vehicleTypeId == state.selectedVehicleTypeId)
+              .firstOrNull ??
+          state.fareEstimates.firstOrNull;
+      final vehicleTypeId =
+          match?.vehicleTypeId ?? 'c3fbfe46-b6b8-43d7-bb25-ab77582b1897';
 
-    final netFare = (state.estimatedFare - state.appliedDiscount).clamp(0.0, 999999.0);
+      final netFare = (state.estimatedFare - state.appliedDiscount).clamp(
+        0.0,
+        999999.0,
+      );
 
-    final request = BookRideRequest(
-      vehicleTypeId: vehicleTypeId,
-      pickupAddress: state.pickupAddress ?? 'Pickup Location',
-      pickupLat: state.pickupLocation!.latitude,
-      pickupLng: state.pickupLocation!.longitude,
-      dropAddress: state.dropAddress ?? 'Drop Location',
-      dropLat: state.dropLocation!.latitude,
-      dropLng: state.dropLocation!.longitude,
-      paymentMethod: state.selectedPaymentMethod,
-      promoCode: state.promoCode,
-      favoriteDriverId: favoriteDriverId,
-      fare: netFare,
-      finalFare: netFare,
-      originalFare: state.estimatedFare,
-      isForSomeoneElse: state.isBookingForSomeoneElse,
-      passengerName: state.passengerName,
-      passengerPhone: state.passengerPhone,
-      passengerRelation: state.passengerRelation,
-      sendSmsToPassenger: true,
-    );
+      final request = BookRideRequest(
+        vehicleTypeId: vehicleTypeId,
+        pickupAddress: state.pickupAddress ?? 'Pickup Location',
+        pickupLat: state.pickupLocation!.latitude,
+        pickupLng: state.pickupLocation!.longitude,
+        dropAddress: state.dropAddress ?? 'Drop Location',
+        dropLat: state.dropLocation!.latitude,
+        dropLng: state.dropLocation!.longitude,
+        paymentMethod: state.selectedPaymentMethod,
+        promoCode: state.promoCode,
+        favoriteDriverId: favoriteDriverId,
+        fare: netFare,
+        finalFare: netFare,
+        originalFare: state.estimatedFare,
+        isForSomeoneElse: state.isBookingForSomeoneElse,
+        passengerName: state.passengerName,
+        passengerPhone: state.passengerPhone,
+        passengerRelation: state.passengerRelation,
+        sendSmsToPassenger: true,
+      );
 
-    final response = await _rideRepository.bookRide(request);
+      final response = await _rideRepository.bookRide(request);
 
-    if (response.isSuccess && response.data != null) {
-      state = state.copyWith(isBooking: false, currentRide: response.data);
-      _socketService.joinRide(response.data!.rideId);
-      startActiveRidePolling();
-      return true;
-    } else {
-      state = state.copyWith(isBooking: false, errorMessage: response.message ?? 'Failed to book ride. Please try again.');
+      if (response.isSuccess && response.data != null) {
+        final ride = response.data!;
+        final previousPoints = state.polylinePoints;
+        final points = (ride.routePoints.length > 2)
+            ? ride.routePoints
+            : (previousPoints.length > 2 ? previousPoints : <LatLng>[]);
+
+        state = state.copyWith(
+          isBooking: false,
+          currentRide: ride,
+          polylinePoints: points,
+        );
+        _socketService.joinRide(ride.rideId);
+        startActiveRidePolling();
+        if (points.length <= 2) {
+          fetchRouteForActiveRide(ride);
+        }
+        return true;
+      } else {
+        state = state.copyWith(
+          isBooking: false,
+          errorMessage:
+              response.message ?? 'Failed to book ride. Please try again.',
+        );
+        return false;
+      }
+    } catch (e) {
+      state = state.copyWith(
+        isBooking: false,
+        errorMessage: 'An error occurred while booking ride: ${e.toString()}',
+      );
       return false;
+    } finally {
+      if (state.isBooking) {
+        state = state.copyWith(isBooking: false);
+      }
     }
   }
 
@@ -658,7 +1003,9 @@ class RideNotifier extends StateNotifier<RideState> {
               ride.rideId.isNotEmpty &&
               state.currentRide!.rideId.isNotEmpty &&
               ride.rideId != state.currentRide!.rideId) {
-            print('⚠️ [Polling] Stale ride ID (${ride.rideId}) != active ride (${state.currentRide!.rideId}). Ignoring.');
+            print(
+              '⚠️ [Polling] Stale ride ID (${ride.rideId}) != active ride (${state.currentRide!.rideId}). Ignoring.',
+            );
             return;
           }
 
@@ -667,12 +1014,16 @@ class RideNotifier extends StateNotifier<RideState> {
             stopActiveRidePolling();
             _invalidateRideHistory();
             if (_handledCompletedRideIds.contains(ride.rideId)) {
-              print('⚠️ [Polling] Completion for ${ride.rideId} already handled. Ignoring repeat trigger.');
+              print(
+                '⚠️ [Polling] Completion for ${ride.rideId} already handled. Ignoring repeat trigger.',
+              );
               state = state.copyWith(clearCurrentRide: true);
               return;
             }
             _handledCompletedRideIds.add(ride.rideId);
-            print('🎉 [Polling] Ride completed. Setting completedRide & clearing state.');
+            print(
+              '🎉 [Polling] Ride completed. Setting completedRide & clearing state.',
+            );
             state = state.copyWith(
               clearCurrentRide: true,
               completedRide: ride,
@@ -684,7 +1035,9 @@ class RideNotifier extends StateNotifier<RideState> {
               polylinePoints: [],
             );
           } else if (ride.status == RideStatus.cancelled) {
-            print('❌ [Polling] Ride cancelled (${ride.status}). Clearing state.');
+            print(
+              '❌ [Polling] Ride cancelled (${ride.status}). Clearing state.',
+            );
             _socketService.leaveRide(ride.rideId);
             stopActiveRidePolling();
             _invalidateRideHistory();
@@ -699,10 +1052,97 @@ class RideNotifier extends StateNotifier<RideState> {
             );
           } else {
             List<LatLng> points = state.polylinePoints;
-            if (ride.routePoints.isNotEmpty) {
+            if (ride.routePoints.isNotEmpty && ride.routePoints.length > 2) {
               points = ride.routePoints;
             }
-            state = state.copyWith(currentRide: ride, polylinePoints: points);
+
+            // Intelligently merge captain details so polling never overwrites a valid name or plate
+            CaptainModel? mergedCaptain = ride.captain;
+            if (state.currentRide?.captain != null) {
+              final oldCap = state.currentRide!.captain!;
+              if (mergedCaptain != null) {
+                final isOldNameValid = oldCap.name.isNotEmpty &&
+                    oldCap.name.toLowerCase() != 'captain' &&
+                    oldCap.name.toLowerCase() != 'driver' &&
+                    oldCap.name.toLowerCase() != 'user';
+                final isNewNameValid = mergedCaptain.name.isNotEmpty &&
+                    mergedCaptain.name.toLowerCase() != 'captain' &&
+                    mergedCaptain.name.toLowerCase() != 'driver' &&
+                    mergedCaptain.name.toLowerCase() != 'user';
+
+                final isOldPlateValid = oldCap.vehicleNumber.isNotEmpty &&
+                    oldCap.vehicleNumber.toUpperCase() != 'UNKNOWN';
+                final isNewPlateValid = mergedCaptain.vehicleNumber.isNotEmpty &&
+                    mergedCaptain.vehicleNumber.toUpperCase() != 'UNKNOWN';
+
+                mergedCaptain = CaptainModel(
+                  id: mergedCaptain.id.isNotEmpty
+                      ? mergedCaptain.id
+                      : oldCap.id,
+                  name: isNewNameValid
+                      ? mergedCaptain.name
+                      : (isOldNameValid ? oldCap.name : mergedCaptain.name),
+                  phone: mergedCaptain.phone.isNotEmpty
+                      ? mergedCaptain.phone
+                      : oldCap.phone,
+                  rating: mergedCaptain.rating > 0
+                      ? mergedCaptain.rating
+                      : oldCap.rating,
+                  vehicleNumber: isNewPlateValid
+                      ? mergedCaptain.vehicleNumber
+                      : (isOldPlateValid
+                          ? oldCap.vehicleNumber
+                          : mergedCaptain.vehicleNumber),
+                  vehicleModel: mergedCaptain.vehicleModel.isNotEmpty
+                      ? mergedCaptain.vehicleModel
+                      : oldCap.vehicleModel,
+                  currentLat: mergedCaptain.currentLat ?? oldCap.currentLat,
+                  currentLng: mergedCaptain.currentLng ?? oldCap.currentLng,
+                );
+              } else {
+                mergedCaptain = oldCap;
+              }
+            }
+
+            final finalRide = RideModel(
+              rideId: ride.rideId,
+              status: ride.status,
+              pickupAddress: ride.pickupAddress,
+              pickupLat: ride.pickupLat,
+              pickupLng: ride.pickupLng,
+              dropAddress: ride.dropAddress,
+              dropLat: ride.dropLat,
+              dropLng: ride.dropLng,
+              rideType: ride.rideType,
+              fare: ride.fare,
+              otp: ride.otp,
+              captain: mergedCaptain,
+              routePoints: ride.routePoints,
+              createdAt: ride.createdAt,
+              isForSomeoneElse: ride.isForSomeoneElse,
+              passengerName: ride.passengerName,
+              passengerPhone: ride.passengerPhone,
+              passengerRelation: ride.passengerRelation,
+              publicTrackingUrl: ride.publicTrackingUrl,
+              shareMessage: ride.shareMessage,
+            );
+
+            state = state.copyWith(
+              currentRide: finalRide,
+              polylinePoints: points,
+            );
+            if (points.length <= 2) {
+              fetchRouteForActiveRide(ride);
+            }
+            if ((mergedCaptain == null ||
+                    mergedCaptain.name == 'Captain' ||
+                    mergedCaptain.name.toLowerCase() == 'user' ||
+                    mergedCaptain.name.toLowerCase() == 'driver') &&
+                (ride.status == RideStatus.accepted ||
+                    ride.status == RideStatus.arrived ||
+                    ride.status == RideStatus.inProgress)) {
+              fetchDriverProfile(ride.rideId);
+            }
           }
         } else {
           // If backend returns no active ride (null) and we currently have a ride in state
@@ -712,8 +1152,11 @@ class RideNotifier extends StateNotifier<RideState> {
             stopActiveRidePolling();
             _invalidateRideHistory();
 
-            if (active.status == RideStatus.inProgress || active.status == RideStatus.arrived) {
-              print('🎉 [Polling] In-progress ride concluded on backend. Setting completedRide.');
+            if (active.status == RideStatus.inProgress ||
+                active.status == RideStatus.arrived) {
+              print(
+                '🎉 [Polling] In-progress ride concluded on backend. Setting completedRide.',
+              );
               state = state.copyWith(
                 clearCurrentRide: true,
                 completedRide: active,
@@ -725,7 +1168,9 @@ class RideNotifier extends StateNotifier<RideState> {
                 polylinePoints: [],
               );
             } else {
-              print('🚀 [Polling] Active ride cancelled/removed on backend. Clearing state.');
+              print(
+                '🚀 [Polling] Active ride cancelled/removed on backend. Clearing state.',
+              );
               state = state.copyWith(
                 clearCurrentRide: true,
                 clearDropLocation: true,
@@ -739,7 +1184,9 @@ class RideNotifier extends StateNotifier<RideState> {
           }
         }
       } else {
-        print('⚠️ [Polling] Active ride check transient error (${response.message}). Retrying in next cycle...');
+        print(
+          '⚠️ [Polling] Active ride check transient error (${response.message}). Retrying in next cycle...',
+        );
       }
     });
   }
@@ -749,14 +1196,19 @@ class RideNotifier extends StateNotifier<RideState> {
     _pollingTimer = null;
   }
 
-  Future<bool> cancelActiveRide(String rideId, {String reason = 'Changed my mind'}) async {
-    print('🚀 [API Request] Cancelling ride: $rideId');
+  Future<bool> cancelActiveRide(
+    String rideId, {
+    String? reason,
+    String? code,
+  }) async {
+    final finalReason = reason ?? 'Changed my mind';
+    print('🚀 [API Request] Cancelling ride: $rideId (Reason: $finalReason, Code: $code)');
 
     // 1. Immediately stop polling timer to prevent race conditions & stale state overwrites
     stopActiveRidePolling();
 
     // 2. Emit socket cancel event & leave socket room
-    _socketService.cancelRide(rideId, reason: reason);
+    _socketService.cancelRide(rideId, reason: finalReason);
     _socketService.leaveRide(rideId);
 
     // Invalidate cached ride history
@@ -775,12 +1227,114 @@ class RideNotifier extends StateNotifier<RideState> {
 
     // 4. Send cancellation request to backend
     try {
-      final response = await _rideRepository.cancelRideWithReason(rideId, CancelRideRequest(reason: reason));
-      print('🚀 [API Call Result] cancelActiveRide success: ${response.isSuccess}');
+      final response = await _rideRepository.cancelRideWithReason(
+        rideId,
+        CancelRideRequest(reason: finalReason, code: code),
+      );
+      print(
+        '🚀 [API Call Result] cancelActiveRide success: ${response.isSuccess}',
+      );
       return response.isSuccess;
     } catch (e) {
       print('❌ [API Call Error] Error cancelling ride: $e');
       return false;
+    }
+  }
+
+  /// Fetches actual road driving route for an active ride if not already loaded
+  Future<void> fetchRouteForActiveRide(RideModel ride) async {
+    if (ride.pickupLat == 0.0 || ride.dropLat == 0.0) return;
+    try {
+      final routeRequest = RouteRequest(
+        origin: RoutePoint(lat: ride.pickupLat, lng: ride.pickupLng),
+        destination: RoutePoint(lat: ride.dropLat, lng: ride.dropLng),
+      );
+      final routeResponse = await _rideRepository.getRoute(routeRequest);
+      if (routeResponse.isSuccess && routeResponse.data != null) {
+        final polylineStr = routeResponse.data!.polyline;
+        if (polylineStr.isNotEmpty) {
+          final polylinePointsPlugin = PolylinePoints();
+          final result = polylinePointsPlugin.decodePolyline(polylineStr);
+          if (result.length > 2) {
+            final decoded = result.map((p) => LatLng(p.latitude, p.longitude)).toList();
+            if (mounted) {
+              state = state.copyWith(polylinePoints: decoded);
+            }
+          }
+        }
+      }
+    } catch (e) {
+      print('⚠️ [RideProvider] Failed to fetch active ride route: $e');
+    }
+  }
+
+  /// Fetches verified captain profile from API and locks real driver identity into active ride
+  Future<void> fetchDriverProfile(String rideId) async {
+    if (rideId.isEmpty) return;
+    try {
+      final response = await _rideRepository.getDriverProfile(rideId);
+      if (response.isSuccess && response.data != null) {
+        final profile = response.data!;
+        if (state.currentRide != null &&
+            state.currentRide!.rideId == rideId &&
+            profile.name.isNotEmpty &&
+            profile.name.toLowerCase() != 'user' &&
+            profile.name.toLowerCase() != 'driver' &&
+            profile.name.toLowerCase() != 'captain') {
+          print(
+            '👤 [RideNotifier] Fetched real driver profile: ${profile.name}, plate: ${profile.vehicleNumber}',
+          );
+          final currentCap = state.currentRide!.captain;
+          final updatedCap = CaptainModel(
+            id: profile.id.isNotEmpty ? profile.id : (currentCap?.id ?? ''),
+            name: profile.name,
+            phone: profile.phone.isNotEmpty
+                ? profile.phone
+                : (currentCap?.phone ?? ''),
+            rating: profile.rating > 0
+                ? profile.rating
+                : (currentCap?.rating ?? 4.8),
+            vehicleNumber: (profile.vehicleNumber.isNotEmpty &&
+                    profile.vehicleNumber.toUpperCase() != 'UNKNOWN')
+                ? profile.vehicleNumber
+                : (currentCap?.vehicleNumber ?? ''),
+            vehicleModel: profile.vehicleModel.isNotEmpty
+                ? profile.vehicleModel
+                : (currentCap?.vehicleModel ?? 'Standard Ride'),
+            currentLat: currentCap?.currentLat,
+            currentLng: currentCap?.currentLng,
+          );
+
+          if (mounted) {
+            state = state.copyWith(
+              currentRide: RideModel(
+                rideId: state.currentRide!.rideId,
+                status: state.currentRide!.status,
+                pickupAddress: state.currentRide!.pickupAddress,
+                pickupLat: state.currentRide!.pickupLat,
+                pickupLng: state.currentRide!.pickupLng,
+                dropAddress: state.currentRide!.dropAddress,
+                dropLat: state.currentRide!.dropLat,
+                dropLng: state.currentRide!.dropLng,
+                rideType: state.currentRide!.rideType,
+                fare: state.currentRide!.fare,
+                otp: state.currentRide!.otp,
+                captain: updatedCap,
+                routePoints: state.currentRide!.routePoints,
+                createdAt: state.currentRide!.createdAt,
+                isForSomeoneElse: state.currentRide!.isForSomeoneElse,
+                passengerName: state.currentRide!.passengerName,
+                passengerPhone: state.currentRide!.passengerPhone,
+                passengerRelation: state.currentRide!.passengerRelation,
+                publicTrackingUrl: state.currentRide!.publicTrackingUrl,
+                shareMessage: state.currentRide!.shareMessage,
+              ),
+            );
+          }
+        }
+      }
+    } catch (e) {
+      print('⚠️ [RideNotifier] Failed to fetch driver profile: $e');
     }
   }
 
@@ -799,6 +1353,10 @@ class RideNotifier extends StateNotifier<RideState> {
   void resetRide() {
     state = const RideState();
   }
+
+  void setCurrentRideForTesting(RideModel ride) {
+    state = state.copyWith(currentRide: ride);
+  }
 }
 
 final rideProvider = StateNotifierProvider<RideNotifier, RideState>((ref) {
@@ -807,7 +1365,9 @@ final rideProvider = StateNotifierProvider<RideNotifier, RideState>((ref) {
   return RideNotifier(repository, socketService, ref);
 });
 
-final recentPlacesProvider = FutureProvider<List<RecentPlaceModel>>((ref) async {
+final recentPlacesProvider = FutureProvider<List<RecentPlaceModel>>((
+  ref,
+) async {
   final repo = ref.watch(rideRepositoryProvider);
   final response = await repo.getRecentPlaces();
   if (response.isSuccess && response.data != null) {
@@ -815,3 +1375,24 @@ final recentPlacesProvider = FutureProvider<List<RecentPlaceModel>>((ref) async 
   }
   return [];
 });
+
+final cancelReasonsProvider = FutureProvider<List<CancelReasonModel>>((ref) async {
+  final repository = ref.watch(rideRepositoryProvider);
+  final response = await repository.getCancelReasons();
+  if (response.isSuccess && response.data != null && response.data!.isNotEmpty) {
+    return response.data!;
+  }
+  // Fallback defaults in case of network glitch or offline
+  return const [
+    CancelReasonModel(code: 'driver_delayed', label: 'Captain is taking too long to arrive'),
+    CancelReasonModel(code: 'driver_asked_cancel', label: 'Captain requested to cancel'),
+    CancelReasonModel(code: 'wrong_address', label: 'Entered wrong pickup or drop location'),
+    CancelReasonModel(code: 'change_of_plans', label: 'Change of plans / No longer needed'),
+    CancelReasonModel(code: 'booked_by_mistake', label: 'Booked by mistake'),
+    CancelReasonModel(code: 'driver_denied_duty', label: 'Captain refused to go to destination'),
+    CancelReasonModel(code: 'fare_issue', label: 'Expected lower fare or payment issue'),
+    CancelReasonModel(code: 'other', label: 'Other reason'),
+  ];
+});
+
+final centerMapProvider = StateProvider<LatLng?>((ref) => null);

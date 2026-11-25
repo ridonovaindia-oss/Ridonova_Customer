@@ -95,15 +95,30 @@ class LoginResponse {
   final bool success;
   final String message;
   final int retryAfter;
+  final dynamic errors;
 
-  LoginResponse({required this.success, required this.message, this.retryAfter = 30});
+  LoginResponse({
+    required this.success,
+    required this.message,
+    this.retryAfter = 30,
+    this.errors,
+  });
 
   factory LoginResponse.fromJson(Map<String, dynamic> json) {
     final data = json['data'] is Map<String, dynamic> ? json['data'] as Map<String, dynamic> : null;
+    final errors = json['errors'] ?? json['error'];
+    final errorsMap = errors is Map ? errors : null;
+
+    final retryAfter = (errorsMap?['retryAfter'] as num?)?.toInt() ??
+        (data?['retryAfter'] as num?)?.toInt() ??
+        (json['retryAfter'] as num?)?.toInt() ??
+        30;
+
     return LoginResponse(
       success: json['success'] ?? true,
       message: json['message']?.toString() ?? 'OTP sent successfully',
-      retryAfter: (data?['retryAfter'] as num?)?.toInt() ?? (json['retryAfter'] as num?)?.toInt() ?? 30,
+      retryAfter: retryAfter,
+      errors: errors,
     );
   }
 }
@@ -115,8 +130,16 @@ class VerifyOtpResponse {
   final String? token;
   final UserModel? user;
   final SessionModel? session;
+  final dynamic errors;
 
-  VerifyOtpResponse({required this.success, required this.message, this.token, this.user, this.session});
+  VerifyOtpResponse({
+    required this.success,
+    required this.message,
+    this.token,
+    this.user,
+    this.session,
+    this.errors,
+  });
 
   factory VerifyOtpResponse.fromJson(Map<String, dynamic> json) {
     final rootData = json['data'] is Map<String, dynamic>
@@ -131,6 +154,44 @@ class VerifyOtpResponse {
           ? UserModel.fromJson(rootData['user'])
           : (json['user'] != null && json['user'] is Map<String, dynamic> ? UserModel.fromJson(json['user']) : null),
       session: rootData['session'] != null && rootData['session'] is Map<String, dynamic> ? SessionModel.fromJson(rootData['session']) : null,
+      errors: json['errors'] ?? json['error'],
+    );
+  }
+}
+
+/// Response payload -> Update FCM Token (`POST /api/fcm-token`)
+class FcmTokenResponse {
+  final bool success;
+  final String message;
+  final FcmTokenData? data;
+
+  FcmTokenResponse({
+    required this.success,
+    required this.message,
+    this.data,
+  });
+
+  factory FcmTokenResponse.fromJson(Map<String, dynamic> json) {
+    return FcmTokenResponse(
+      success: json['success'] ?? true,
+      message: json['message']?.toString() ?? '',
+      data: json['data'] is Map<String, dynamic>
+          ? FcmTokenData.fromJson(json['data'] as Map<String, dynamic>)
+          : null,
+    );
+  }
+}
+
+class FcmTokenData {
+  final String? userId;
+  final String? fcmToken;
+
+  FcmTokenData({this.userId, this.fcmToken});
+
+  factory FcmTokenData.fromJson(Map<String, dynamic> json) {
+    return FcmTokenData(
+      userId: json['userId']?.toString(),
+      fcmToken: json['fcmToken']?.toString(),
     );
   }
 }

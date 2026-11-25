@@ -1,3 +1,5 @@
+import 'package:dio/dio.dart';
+import 'package:flutter_polyline_points/flutter_polyline_points.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/constants/api_endpoints.dart';
 import '../../../../core/network/api_response.dart';
@@ -10,6 +12,9 @@ import '../models/favorite_driver_model.dart';
 import '../models/referral_model.dart';
 import '../models/support_model.dart';
 import '../models/promo_model.dart';
+import '../models/notification_model.dart';
+import '../models/ride_invoice_model.dart';
+import '../models/tip_model.dart';
 
 final rideRepositoryProvider = Provider<RideRepository>((ref) {
   final apiService = ref.watch(apiServiceProvider);
@@ -32,6 +37,7 @@ abstract class RideRepository {
   Future<ApiResponse<String>> getRideOtp(String rideId);
   Future<ApiResponse<Map<String, dynamic>>> getCancelPreview(String rideId);
   Future<ApiResponse<bool>> cancelRideWithReason(String rideId, CancelRideRequest request);
+  Future<ApiResponse<List<CancelReasonModel>>> getCancelReasons();
   Future<ApiResponse<RideHistoryResponse>> getRideHistory({String type = 'all', int page = 1, int limit = 10});
 
   // Recent Places APIs
@@ -82,6 +88,20 @@ abstract class RideRepository {
   // Promos & Offers APIs
   Future<ApiResponse<PromoCatalogResponse>> getPromosCatalog({double? fare, String? vehicleType});
   Future<ApiResponse<PromoValidateResponse>> validatePromoCode({required String code, required double fareAmount});
+
+  // Notifications APIs
+  Future<ApiResponse<NotificationListResponse>> getNotifications({String? category, int page = 1, int limit = 20});
+  Future<ApiResponse<bool>> markNotificationAsRead(String id);
+  Future<ApiResponse<bool>> markAllNotificationsAsRead();
+
+  // Ride Invoice API
+  Future<ApiResponse<RideInvoiceModel>> getRideInvoice(String rideId);
+  Future<ApiResponse<String>> getRideInvoiceLink(String rideId);
+
+  // Ride Tipping APIs (Optional Captain Tipping)
+  Future<ApiResponse<RideTipStatusModel>> getRideTipStatus(String rideId);
+  Future<ApiResponse<SendTipResult>> sendRideTip({required String rideId, required double amount, required String method});
+  Future<ApiResponse<VerifyTipResult>> verifyRideTipPayment({required String rideId, required String orderId, required String paymentId, required String signature, required double amount});
 }
 
 class RideRepositoryImpl implements RideRepository {
@@ -116,7 +136,11 @@ class RideRepositoryImpl implements RideRepository {
       queryParameters: request.toJson(),
       fromJson: (json) {
         final data = json['data'];
-        final driversList = (data is Map<String, dynamic> ? data['drivers'] : null) as List? ?? (json is List ? json : []);
+        final List driversList = data is List
+            ? data
+            : (data is Map<String, dynamic> && data['drivers'] is List
+                  ? data['drivers'] as List
+                  : (json is List ? json : []));
         return driversList.map((e) => NearbyDriverModel.fromJson(e as Map<String, dynamic>)).toList();
       },
     );
@@ -124,14 +148,71 @@ class RideRepositoryImpl implements RideRepository {
 
   @override
   Future<ApiResponse<RouteResponse>> getRoute(RouteRequest request) async {
-    return await apiService.post<RouteResponse>(
-      ApiEndpoints.placesRoute,
-      data: request.toJson(),
-      fromJson: (json) {
-        final root = json['data'] is Map<String, dynamic> ? json['data'] : json;
-        return RouteResponse.fromJson(root as Map<String, dynamic>);
-      },
-    );
+    try {
+      final response = await apiService.post<RouteResponse>(
+        ApiEndpoints.placesRoute,
+        data: request.toJson(),
+        fromJson: (json) {
+          final root = json['data'] is Map<String, dynamic> ? json['data'] : json;
+          return RouteResponse.fromJson(root as Map<String, dynamic>);
+        },
+      );
+
+      // Verify the returned polyline has real road curvature (> 5 decoded points)
+      if (response.isSuccess && response.data != null && response.data!.polyline.isNotEmpty) {
+        final polylinePointsPlugin = PolylinePoints();
+        final decoded = polylinePointsPlugin.decodePolyline(response.data!.polyline);
+        if (decoded.length > 5) {
+          return response;
+        }
+      }
+    } catch (_) {}
+
+    // Fallback: Direct high-precision road route from OpenStreetMap OSRM routing network
+    try {
+      final oLat = request.origin.lat;
+      final oLng = request.origin.lng;
+      final dLat = request.destination.lat;
+      final dLng = request.destination.lng;
+
+      final dio = Dio();
+      final urls = [
+        'https://routing.openstreetmap.de/routed-car/route/v1/driving/$oLng,$oLat;$dLng,$dLat?overview=full&geometries=polyline',
+        'https://router.project-osrm.org/route/v1/driving/$oLng,$oLat;$dLng,$dLat?overview=full&geometries=polyline',
+      ];
+
+      for (final url in urls) {
+        try {
+          final osrmRes = await dio.get(
+            url,
+            options: Options(
+              receiveTimeout: const Duration(milliseconds: 3500),
+              sendTimeout: const Duration(milliseconds: 3500),
+            ),
+          );
+          if (osrmRes.statusCode == 200 && osrmRes.data is Map && osrmRes.data['code'] == 'Ok') {
+            final routes = osrmRes.data['routes'] as List?;
+            if (routes != null && routes.isNotEmpty) {
+              final r = routes.first;
+              final distKm = ((r['distance'] as num?)?.toDouble() ?? 0.0) / 1000.0;
+              final durMins = (((r['duration'] as num?)?.toDouble() ?? 0.0) / 60.0).ceil();
+              final geom = r['geometry']?.toString() ?? '';
+              if (geom.isNotEmpty) {
+                return ApiResponse.success(RouteResponse(
+                  distanceKm: double.parse(distKm.toStringAsFixed(2)),
+                  durationMinutes: durMins,
+                  polyline: geom,
+                ));
+              }
+            }
+          }
+        } catch (_) {}
+      }
+    } catch (e) {
+      print('⚠️ [RouteFallback] Direct OSRM fallback error: $e');
+    }
+
+    return ApiResponse.failure('Could not fetch route');
   }
 
   @override
@@ -345,6 +426,29 @@ class RideRepositoryImpl implements RideRepository {
   }
 
   @override
+  Future<ApiResponse<List<CancelReasonModel>>> getCancelReasons() async {
+    return await apiService.get<List<CancelReasonModel>>(
+      ApiEndpoints.riderCancelReasons,
+      fromJson: (json) {
+        List rawList = [];
+        if (json is Map<String, dynamic>) {
+          if (json['data'] is List) {
+            rawList = json['data'] as List;
+          } else if (json['reasons'] is List) {
+            rawList = json['reasons'] as List;
+          }
+        } else if (json is List) {
+          rawList = json;
+        }
+        return rawList
+            .whereType<Map<String, dynamic>>()
+            .map((item) => CancelReasonModel.fromJson(item))
+            .toList();
+      },
+    );
+  }
+
+  @override
   Future<ApiResponse<RideHistoryResponse>> getRideHistory({String type = 'all', int page = 1, int limit = 10}) async {
     return await apiService.get<RideHistoryResponse>(
       ApiEndpoints.riderRidesHistory,
@@ -516,7 +620,7 @@ class RideRepositoryImpl implements RideRepository {
       fromJson: (json) {
         final data = json['data'];
         final list = data is Map ? (data['tickets'] is List ? data['tickets'] as List : []) : (json is List ? json : []);
-        return (list as List)
+        return list
             .where((e) => e != null && e is Map)
             .map((e) => SupportTicketModel.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList();
@@ -646,6 +750,132 @@ class RideRepositoryImpl implements RideRepository {
     return await apiService.delete<bool>(
       ApiEndpoints.riderPassengerDetail(id),
       fromJson: (json) => json is Map ? (json['success'] ?? true) : true,
+    );
+  }
+
+  @override
+  Future<ApiResponse<NotificationListResponse>> getNotifications({String? category, int page = 1, int limit = 20}) async {
+    final Map<String, dynamic> query = {
+      'page': page,
+      'limit': limit,
+    };
+    if (category != null && category.isNotEmpty && category != 'all') {
+      query['category'] = category;
+    }
+
+    return await apiService.get<NotificationListResponse>(
+      ApiEndpoints.notifications,
+      queryParameters: query,
+      fromJson: (json) => NotificationListResponse.fromJson(json),
+    );
+  }
+
+  @override
+  Future<ApiResponse<bool>> markNotificationAsRead(String id) async {
+    return await apiService.patch<bool>(
+      ApiEndpoints.notificationRead(id),
+      fromJson: (json) => json is Map ? (json['success'] ?? true) : true,
+    );
+  }
+
+  @override
+  Future<ApiResponse<bool>> markAllNotificationsAsRead() async {
+    return await apiService.put<bool>(
+      ApiEndpoints.notificationsReadAll,
+      fromJson: (json) => json is Map ? (json['success'] ?? true) : true,
+    );
+  }
+
+  @override
+  Future<ApiResponse<String>> getRideInvoiceLink(String rideId) async {
+    return await apiService.get<String>(
+      ApiEndpoints.riderInvoiceLink(rideId),
+      fromJson: (json) {
+        final root = json is Map && json['data'] is Map ? json['data'] : json;
+        return (root is Map ? root['url'] : null)?.toString() ?? '';
+      },
+    );
+  }
+
+  @override
+  Future<ApiResponse<RideInvoiceModel>> getRideInvoice(String rideId) async {
+    return await apiService.get<RideInvoiceModel>(
+      ApiEndpoints.riderInvoice(rideId),
+      fromJson: (json) {
+        if (json is Map<String, dynamic>) {
+          return RideInvoiceModel.fromJson(json, fallbackRideId: rideId);
+        }
+        return RideInvoiceModel.fromJson({}, fallbackRideId: rideId);
+      },
+    );
+  }
+
+  @override
+  Future<ApiResponse<RideTipStatusModel>> getRideTipStatus(String rideId) async {
+    return await apiService.get<RideTipStatusModel>(
+      ApiEndpoints.riderTip(rideId),
+      fromJson: (json) {
+        if (json is Map<String, dynamic>) {
+          return RideTipStatusModel.fromJson(json, fallbackRideId: rideId);
+        }
+        return RideTipStatusModel(rideId: rideId);
+      },
+    );
+  }
+
+  @override
+  Future<ApiResponse<SendTipResult>> sendRideTip({
+    required String rideId,
+    required double amount,
+    required String method,
+  }) async {
+    final response = await apiService.post<SendTipResult>(
+      ApiEndpoints.riderTip(rideId),
+      data: {
+        'amount': amount,
+        'method': method,
+      },
+      fromJson: (json) {
+        if (json is Map<String, dynamic>) {
+          return SendTipResult.fromJson(json);
+        }
+        return const SendTipResult(isSuccess: false);
+      },
+    );
+
+    if (!response.isSuccess) {
+      return ApiResponse.failure(
+        response.message ?? 'Failed to send tip',
+        statusCode: response.statusCode,
+        errors: response.errors,
+      );
+    }
+
+    return response;
+  }
+
+  @override
+  Future<ApiResponse<VerifyTipResult>> verifyRideTipPayment({
+    required String rideId,
+    required String orderId,
+    required String paymentId,
+    required String signature,
+    required double amount,
+  }) async {
+    return await apiService.post<VerifyTipResult>(
+      ApiEndpoints.riderTipVerify(rideId),
+      data: {
+        'razorpay_order_id': orderId,
+        'razorpay_payment_id': paymentId,
+        'razorpay_signature': signature,
+        'amount': amount,
+      },
+      fromJson: (json) {
+        if (json is Map<String, dynamic>) {
+          return VerifyTipResult.fromJson(json);
+        }
+        return const VerifyTipResult(isSuccess: false);
+      },
     );
   }
 }
