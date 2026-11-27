@@ -7,7 +7,7 @@ import 'ride_invoice_provider.dart';
 import 'ride_provider.dart';
 import 'wallet_provider.dart';
 
-enum PaymentFlowPurpose { ridePayment, walletTopup }
+enum PaymentFlowPurpose { ridePayment, walletTopup, cancellationDues }
 
 class PaymentState {
   final bool isProcessing;
@@ -132,6 +132,66 @@ class PaymentNotifier extends StateNotifier<PaymentState> {
       userEmail: userEmail,
       createOrderCall: () => _paymentRepository.createWalletTopupOrder(amount: amount),
     );
+  }
+
+  /// Start Razorpay Pending Cancellation Dues Payment flow:
+  /// 1. Create order on backend (`POST /api/rider/wallet/dues/create-order`)
+  /// 2. Open Razorpay Checkout Sheet
+  Future<bool> initiateCancellationDuesPayment({
+    required double amount,
+    String userName = '',
+    String userPhone = '',
+    String userEmail = '',
+  }) async {
+    return _startOrderAndCheckout(
+      purpose: PaymentFlowPurpose.cancellationDues,
+      rideId: null,
+      description: 'Pending Cancellation Dues',
+      userName: userName,
+      userPhone: userPhone,
+      userEmail: userEmail,
+      createOrderCall: () => _paymentRepository.createCancellationDuesOrder(amount: amount),
+    );
+  }
+
+  /// Pay pending cancellation dues directly using customer's Ridonova Wallet balance
+  Future<bool> payCancellationDuesWithWallet({double? amount}) async {
+    state = state.copyWith(
+      isProcessing: true,
+      isSuccess: false,
+      purpose: PaymentFlowPurpose.cancellationDues,
+      clearError: true,
+      clearSuccess: true,
+    );
+
+    final response = await _paymentRepository.payCancellationDuesWithWallet(amount: amount);
+
+    if (response.isSuccess) {
+      final rawNewBal = response.data?['newBalance'] ?? response.data?['walletBalance'];
+      final rawRemaining = response.data?['remainingPendingDues'];
+      final parsedNewBal = rawNewBal is num ? rawNewBal.toDouble() : double.tryParse(rawNewBal?.toString() ?? '');
+      final parsedRem = rawRemaining is num ? rawRemaining.toDouble() : double.tryParse(rawRemaining?.toString() ?? '');
+
+      final walletNotifier = _ref.read(walletProvider.notifier);
+      if (parsedNewBal != null) walletNotifier.updateBalance(parsedNewBal);
+      if (parsedRem != null) walletNotifier.updatePendingDues(parsedRem);
+      await walletNotifier.loadWallet(showLoader: false);
+
+      state = state.copyWith(
+        isProcessing: false,
+        isSuccess: true,
+        walletNewBalance: parsedNewBal,
+        successMessage: response.message ?? 'Pending cancellation dues paid from wallet!',
+      );
+      return true;
+    } else {
+      state = state.copyWith(
+        isProcessing: false,
+        isSuccess: false,
+        errorMessage: response.message ?? 'Could not pay cancellation dues from wallet.',
+      );
+      return false;
+    }
   }
 
   /// Pay ride fare directly using customer's wallet balance
@@ -285,12 +345,18 @@ class PaymentNotifier extends StateNotifier<PaymentState> {
             razorpayPaymentId: paymentId,
             razorpaySignature: signature,
           )
-        : await _paymentRepository.verifyRazorpayPayment(
-            razorpayOrderId: orderId,
-            razorpayPaymentId: paymentId,
-            razorpaySignature: signature,
-            rideId: state.currentRideId,
-          );
+        : state.purpose == PaymentFlowPurpose.cancellationDues
+            ? await _paymentRepository.verifyCancellationDuesPayment(
+                razorpayOrderId: orderId,
+                razorpayPaymentId: paymentId,
+                razorpaySignature: signature,
+              )
+            : await _paymentRepository.verifyRazorpayPayment(
+                razorpayOrderId: orderId,
+                razorpayPaymentId: paymentId,
+                razorpaySignature: signature,
+                rideId: state.currentRideId,
+              );
 
     if (verifyRes.isSuccess && verifyRes.data != null) {
       final data = verifyRes.data!;
@@ -298,6 +364,13 @@ class PaymentNotifier extends StateNotifier<PaymentState> {
         final walletNotifier = _ref.read(walletProvider.notifier);
         walletNotifier.applyTopupBalance(data.newBalance);
         await walletNotifier.loadWallet(showLoader: false);
+      } else if (state.purpose == PaymentFlowPurpose.cancellationDues) {
+        final walletNotifier = _ref.read(walletProvider.notifier);
+        walletNotifier.updatePendingDues(0.0);
+        await walletNotifier.loadWallet(showLoader: false);
+      } else {
+        // Ride payment online may also settle carried-over dues -> refresh wallet silently
+        await _ref.read(walletProvider.notifier).loadWallet(showLoader: false);
       }
 
       state = state.copyWith(

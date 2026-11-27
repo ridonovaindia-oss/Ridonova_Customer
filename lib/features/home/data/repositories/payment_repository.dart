@@ -59,6 +59,21 @@ abstract class PaymentRepository {
     required String rideId,
     required double amount,
   });
+
+  Future<ApiResponse<RazorpayOrderModel>> createCancellationDuesOrder({
+    required double amount,
+    String currency = 'INR',
+  });
+
+  Future<ApiResponse<RazorpayVerifyResponse>> verifyCancellationDuesPayment({
+    required String razorpayOrderId,
+    required String razorpayPaymentId,
+    required String razorpaySignature,
+  });
+
+  Future<ApiResponse<Map<String, dynamic>>> payCancellationDuesWithWallet({
+    double? amount,
+  });
 }
 
 class PaymentRepositoryImpl implements PaymentRepository {
@@ -326,6 +341,65 @@ class PaymentRepositoryImpl implements PaymentRepository {
       res.message ?? 'Wallet payment failed. Please check your balance.',
       statusCode: res.statusCode,
       errors: res.errors,
+    );
+  }
+
+  @override
+  Future<ApiResponse<RazorpayOrderModel>> createCancellationDuesOrder({
+    required double amount,
+    String currency = 'INR',
+  }) async {
+    final body = <String, dynamic>{
+      'amount': amount,
+      'currency': currency,
+      'purpose': 'cancellation_dues',
+    };
+    return _handleParsedResponse<RazorpayOrderModel>(
+      apiService.post<dynamic>(
+        ApiEndpoints.walletDuesRazorpayCreateOrder,
+        data: body,
+      ),
+      (json) => RazorpayOrderModel.fromJson(_unwrapDataMap(json)),
+    );
+  }
+
+  @override
+  Future<ApiResponse<RazorpayVerifyResponse>> verifyCancellationDuesPayment({
+    required String razorpayOrderId,
+    required String razorpayPaymentId,
+    required String razorpaySignature,
+  }) async {
+    final body = <String, dynamic>{
+      'razorpayOrderId': razorpayOrderId,
+      'razorpayPaymentId': razorpayPaymentId,
+      'razorpaySignature': razorpaySignature,
+      'purpose': 'cancellation_dues',
+    };
+    return _handleParsedResponse<RazorpayVerifyResponse>(
+      apiService.post<dynamic>(
+        ApiEndpoints.walletDuesRazorpayVerify,
+        data: body,
+      ),
+      (json) => RazorpayVerifyResponse.fromJson(
+        _unwrapDataMap(json),
+        rootMessage: _extractMessage(json),
+      ),
+    );
+  }
+
+  @override
+  Future<ApiResponse<Map<String, dynamic>>> payCancellationDuesWithWallet({
+    double? amount,
+  }) async {
+    final body = <String, dynamic>{
+      if (amount != null && amount > 0) 'amount': amount,
+    };
+    return _handleParsedResponse<Map<String, dynamic>>(
+      apiService.post<dynamic>(
+        ApiEndpoints.walletDuesPayWithWallet,
+        data: body,
+      ),
+      (json) => _unwrapDataMap(json),
     );
   }
 }

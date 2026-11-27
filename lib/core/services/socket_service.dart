@@ -103,15 +103,18 @@ class SocketService {
         print('🎉 [Socket] Successfully joined tracking room: $data');
       });
 
-      // 1. Driver Location Updates Stream (`driver:location_updated`)
-      _socket!.on('driver:location_updated', (data) {
+      // 1. Driver Location Updates Stream (listen to all backend aliases)
+      void handleLocationUpdate(dynamic data) {
         print('📍 [Socket] Driver Location Update: $data');
         if (data is Map<String, dynamic>) {
           _locationUpdateController.add(data);
         } else if (data is Map) {
           _locationUpdateController.add(Map<String, dynamic>.from(data));
         }
-      });
+      }
+      _socket!.on('driver:location_updated', handleLocationUpdate);
+      _socket!.on('driver_location_update', handleLocationUpdate);
+      _socket!.on('driverLocation', handleLocationUpdate);
 
       // 2. Ride Status Transition Stream
       void handleStatusEvent(dynamic data) {

@@ -170,8 +170,47 @@ class RazorpayVerifyResponse {
   }
 }
 
+class PendingDueItemModel {
+  final String id;
+  final String? rideId;
+  final String? rideNumber;
+  final double amount;
+  final double baseFee;
+  final double waitingCharge;
+  final String reason;
+  final String createdAt;
+
+  const PendingDueItemModel({
+    required this.id,
+    this.rideId,
+    this.rideNumber,
+    required this.amount,
+    this.baseFee = 0.0,
+    this.waitingCharge = 0.0,
+    this.reason = 'Ride cancellation fee',
+    this.createdAt = '',
+  });
+
+  factory PendingDueItemModel.fromJson(Map<String, dynamic> json) {
+    final amt = _parseDouble(json['amount']);
+    return PendingDueItemModel(
+      id: json['id']?.toString() ?? '',
+      rideId: json['rideId']?.toString() ?? json['ride_id']?.toString(),
+      rideNumber: json['rideNumber']?.toString() ?? json['ride_number']?.toString(),
+      amount: amt,
+      baseFee: _parseDouble(json['baseFee'] ?? json['base_fee'], amt),
+      waitingCharge: _parseDouble(json['waitingCharge'] ?? json['waiting_charge']),
+      reason: json['reason']?.toString() ?? 'Ride cancellation fee',
+      createdAt: json['createdAt']?.toString() ?? json['created_at']?.toString() ?? '',
+    );
+  }
+}
+
 class WalletBalanceModel {
   final double balance;
+  final double pendingDues;
+  final bool canPayDuesWithWallet;
+  final List<PendingDueItemModel> pendingDuesItems;
   final String currency;
   final double? totalCredited;
   final double? totalDebited;
@@ -179,22 +218,42 @@ class WalletBalanceModel {
 
   const WalletBalanceModel({
     required this.balance,
+    this.pendingDues = 0.0,
+    this.canPayDuesWithWallet = false,
+    this.pendingDuesItems = const [],
     this.currency = 'INR',
     this.totalCredited,
     this.totalDebited,
     this.updatedAt,
   });
 
+  bool get hasPendingDues => pendingDues > 0;
+
   factory WalletBalanceModel.fromJson(Map<String, dynamic> json) {
     final nested = json['wallet'] is Map ? _asMap(json['wallet']) : json;
+    final bal = _parseDouble(
+      nested['balance'] ??
+          nested['walletBalance'] ??
+          nested['availableBalance'] ??
+          nested['currentBalance'] ??
+          nested['amount'],
+    );
+    final dues = _parseDouble(
+      nested['pendingDues'] ?? nested['pendingCancellationDues'] ?? nested['amountDue'],
+    );
+    final rawItems = nested['pendingDuesItems'] ?? nested['items'];
+    final parsedItems = rawItems is List
+        ? rawItems
+            .whereType<Map>()
+            .map((e) => PendingDueItemModel.fromJson(_asMap(e)))
+            .toList()
+        : const <PendingDueItemModel>[];
+
     return WalletBalanceModel(
-      balance: _parseDouble(
-        nested['balance'] ??
-            nested['walletBalance'] ??
-            nested['availableBalance'] ??
-            nested['currentBalance'] ??
-            nested['amount'],
-      ),
+      balance: bal,
+      pendingDues: dues,
+      canPayDuesWithWallet: nested['canPayDuesWithWallet'] == true || (dues > 0 && bal >= dues),
+      pendingDuesItems: parsedItems,
       currency: nested['currency']?.toString() ?? 'INR',
       totalCredited: _parseNullableDouble(nested['totalCredited'] ?? nested['totalAdded']),
       totalDebited: _parseNullableDouble(nested['totalDebited'] ?? nested['totalSpent']),

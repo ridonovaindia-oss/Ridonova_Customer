@@ -6,16 +6,21 @@ import '../../data/models/ride_models.dart';
 import '../../providers/ride_provider.dart';
 
 class CancelRideBottomSheet extends ConsumerStatefulWidget {
-  const CancelRideBottomSheet({super.key});
+  final String? rideId;
+
+  const CancelRideBottomSheet({super.key, this.rideId});
 
   /// Displays the modal bottom sheet and returns the selected [CancelReasonModel],
   /// or `null` if the user dismissed or tapped "Don't Cancel".
-  static Future<CancelReasonModel?> show(BuildContext context) {
+  static Future<CancelReasonModel?> show(
+    BuildContext context, {
+    String? rideId,
+  }) {
     return showModalBottomSheet<CancelReasonModel>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => const CancelRideBottomSheet(),
+      builder: (_) => CancelRideBottomSheet(rideId: rideId),
     );
   }
 
@@ -37,6 +42,10 @@ class _CancelRideBottomSheetState extends ConsumerState<CancelRideBottomSheet> {
   @override
   Widget build(BuildContext context) {
     final reasonsAsync = ref.watch(cancelReasonsProvider);
+    final previewAsync = (widget.rideId != null && widget.rideId!.isNotEmpty)
+        ? ref.watch(cancelPreviewProvider(widget.rideId!))
+        : null;
+    final preview = previewAsync?.valueOrNull;
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
     return Container(
@@ -108,7 +117,35 @@ class _CancelRideBottomSheetState extends ConsumerState<CancelRideBottomSheet> {
               ),
             ],
           ),
-          const Gap(16),
+          const Gap(14),
+          if (previewAsync != null) ...[
+            previewAsync.when(
+              data: (data) => data == null ? const SizedBox.shrink() : _buildFeePreviewBanner(data),
+              loading: () => Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade100,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Row(
+                  children: [
+                    SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary),
+                    ),
+                    Gap(10),
+                    Text(
+                      'Checking cancellation fee policy...',
+                      style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+              error: (_, _) => const SizedBox.shrink(),
+            ),
+          ],
           const Divider(height: 1),
 
           // Reasons List
@@ -185,9 +222,11 @@ class _CancelRideBottomSheetState extends ConsumerState<CancelRideBottomSheet> {
                             ),
                           );
                         },
-                  child: const Text(
-                    'Cancel Ride',
-                    style: TextStyle(
+                  child: Text(
+                    (preview != null && !preview.free && preview.fee > 0)
+                        ? 'Cancel (₹${preview.fee.toStringAsFixed(0)} Fee)'
+                        : 'Cancel Ride',
+                    style: const TextStyle(
                       fontWeight: FontWeight.bold,
                       fontSize: 14,
                     ),
@@ -300,6 +339,83 @@ class _CancelRideBottomSheetState extends ConsumerState<CancelRideBottomSheet> {
           ),
         ],
       ],
+    );
+  }
+
+  Widget _buildFeePreviewBanner(CancelPreviewModel preview) {
+    final isFree = preview.free || preview.fee <= 0;
+    final bgColor = isFree ? const Color(0xFFECFDF5) : const Color(0xFFFFFBEB);
+    final borderColor = isFree ? const Color(0xFFA7F3D0) : const Color(0xFFFDE68A);
+    final accentColor = isFree ? const Color(0xFF047857) : const Color(0xFFB45309);
+
+    String headline;
+    if (isFree) {
+      if (preview.freeWindowRemainingSeconds > 0) {
+        final mins = preview.freeWindowRemainingSeconds ~/ 60;
+        final secs = preview.freeWindowRemainingSeconds % 60;
+        final formatted = mins > 0
+            ? '${mins}m ${secs.toString().padLeft(2, '0')}s'
+            : '${secs}s';
+        headline = 'Free Cancellation — ₹0 ($formatted left)';
+      } else {
+        headline = 'Free Cancellation — ₹0 Fee';
+      }
+    } else if (preview.waitingCharge > 0) {
+      headline =
+          'Cancellation Fee: ₹${preview.fee.toStringAsFixed(0)} (Base ₹${preview.baseCancellationFee.toStringAsFixed(0)} + Waiting ₹${preview.waitingCharge.toStringAsFixed(0)})';
+    } else {
+      headline = 'Cancellation Fee: ₹${preview.fee.toStringAsFixed(0)}';
+    }
+
+    final subtext = preview.paymentNote.isNotEmpty
+        ? preview.paymentNote
+        : preview.message;
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            isFree ? Icons.check_circle_outline_rounded : Icons.info_outline_rounded,
+            color: accentColor,
+            size: 18,
+          ),
+          const Gap(8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  headline,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.bold,
+                    color: accentColor,
+                  ),
+                ),
+                if (subtext.isNotEmpty) ...[
+                  const Gap(3),
+                  Text(
+                    subtext,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: accentColor.withValues(alpha: 0.9),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 

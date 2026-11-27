@@ -8,6 +8,7 @@ import '../../../core/network/api_response.dart';
 import '../../../core/services/socket_service.dart';
 import '../data/models/ride_models.dart';
 import '../data/repositories/ride_repository.dart';
+import 'wallet_provider.dart';
 
 enum RideType { bike, auto, cab }
 
@@ -185,6 +186,9 @@ class RideNotifier extends StateNotifier<RideState> {
   StreamSubscription? _statusSubscription;
   final Set<String> _handledCompletedRideIds = {};
   int _nearbyDriversRequestSeq = 0;
+  DateTime? _lastLiveRouteFetchAt;
+  LatLng? _lastLiveRouteOrigin;
+  RideStatus? _lastLiveRouteStatus;
 
   RideNotifier(this._rideRepository, this._socketService, this._ref)
     : super(const RideState()) {
@@ -300,6 +304,12 @@ class RideNotifier extends StateNotifier<RideState> {
         liveDriverLocation: locationUpdate,
         currentRide: updatedRide,
       );
+      if (updatedRide != null && locationUpdate.lat != 0.0 && locationUpdate.lng != 0.0) {
+        _maybeRefreshLiveRoute(
+          updatedRide,
+          LatLng(locationUpdate.lat, locationUpdate.lng),
+        );
+      }
     });
 
     _statusSubscription = _socketService.rideStatusUpdates.listen((data) {
@@ -401,6 +411,22 @@ class RideNotifier extends StateNotifier<RideState> {
       } else {
         if (state.currentRide != null) {
           final existing = state.currentRide!;
+          final rawIncomingFare =
+              rideData['finalFare'] ??
+              rideData['final_fare'] ??
+              rideData['total_fare'] ??
+              rideData['actual_fare'] ??
+              rideData['fare'] ??
+              data['finalFare'] ??
+              data['fare'];
+          final parsedIncomingFare = rawIncomingFare is num
+              ? rawIncomingFare.toDouble()
+              : double.tryParse(rawIncomingFare?.toString() ?? '');
+          final resolvedFare =
+              (parsedIncomingFare != null && parsedIncomingFare > 0)
+                  ? parsedIncomingFare
+                  : (existing.fare > 0 ? existing.fare : state.estimatedFare);
+
           final updatedRide = RideModel(
             rideId: existing.rideId,
             status: parsedStatus,
@@ -411,11 +437,17 @@ class RideNotifier extends StateNotifier<RideState> {
             dropLat: existing.dropLat,
             dropLng: existing.dropLng,
             rideType: existing.rideType,
-            fare: existing.fare,
+            fare: resolvedFare,
             otp: otpCode ?? existing.otp,
             captain: existing.captain,
             routePoints: existing.routePoints,
             createdAt: existing.createdAt,
+            isForSomeoneElse: existing.isForSomeoneElse,
+            passengerName: existing.passengerName,
+            passengerPhone: existing.passengerPhone,
+            passengerRelation: existing.passengerRelation,
+            publicTrackingUrl: existing.publicTrackingUrl,
+            shareMessage: existing.shareMessage,
           );
           state = state.copyWith(currentRide: updatedRide);
           if (parsedStatus == RideStatus.accepted ||
@@ -424,6 +456,23 @@ class RideNotifier extends StateNotifier<RideState> {
             if ((updatedRide.otp ?? '').isEmpty) {
               refreshRideOtp(rideId);
             }
+          }
+          if (parsedStatus != existing.status &&
+              (parsedStatus == RideStatus.accepted ||
+                  parsedStatus == RideStatus.inProgress)) {
+            final livePos = state.liveDriverLocation != null
+                ? LatLng(
+                    state.liveDriverLocation!.lat,
+                    state.liveDriverLocation!.lng,
+                  )
+                : (updatedRide.captain?.currentLat != null &&
+                          updatedRide.captain?.currentLng != null
+                      ? LatLng(
+                          updatedRide.captain!.currentLat!,
+                          updatedRide.captain!.currentLng!,
+                        )
+                      : null);
+            fetchRouteForActiveRide(updatedRide, driverPos: livePos);
           }
         }
       }
@@ -1104,6 +1153,12 @@ class RideNotifier extends StateNotifier<RideState> {
               }
             }
 
+            final resolvedFare = ride.fare > 0
+                ? ride.fare
+                : ((state.currentRide?.fare ?? 0) > 0
+                    ? state.currentRide!.fare
+                    : state.estimatedFare);
+
             final finalRide = RideModel(
               rideId: ride.rideId,
               status: ride.status,
@@ -1114,8 +1169,8 @@ class RideNotifier extends StateNotifier<RideState> {
               dropLat: ride.dropLat,
               dropLng: ride.dropLng,
               rideType: ride.rideType,
-              fare: ride.fare,
-              otp: ride.otp,
+              fare: resolvedFare,
+              otp: ride.otp ?? state.currentRide?.otp,
               captain: mergedCaptain,
               routePoints: ride.routePoints,
               createdAt: ride.createdAt,
@@ -1127,12 +1182,50 @@ class RideNotifier extends StateNotifier<RideState> {
               shareMessage: ride.shareMessage,
             );
 
+            // Sync polled captain coordinates into liveDriverLocation as a real-time fallback
+            // if socket missed a packet or reconnected.
+            DriverLocationUpdate? syncedLiveLoc = state.liveDriverLocation;
+            final polledLat = mergedCaptain?.currentLat;
+            final polledLng = mergedCaptain?.currentLng;
+            if (polledLat != null &&
+                polledLng != null &&
+                polledLat != 0.0 &&
+                polledLng != 0.0) {
+              final existingLoc = state.liveDriverLocation;
+              final coordsChanged = existingLoc == null ||
+                  (existingLoc.lat - polledLat).abs() > 0.00001 ||
+                  (existingLoc.lng - polledLng).abs() > 0.00001;
+              if (coordsChanged) {
+                syncedLiveLoc = DriverLocationUpdate(
+                  rideId: finalRide.rideId,
+                  driverId: mergedCaptain!.id,
+                  driverName: mergedCaptain.name,
+                  lat: polledLat,
+                  lng: polledLng,
+                  heading: existingLoc?.heading ?? 0.0,
+                  speed: existingLoc?.speed ?? 0.0,
+                  vehicleType: mergedCaptain.vehicleModel.isNotEmpty
+                      ? mergedCaptain.vehicleModel
+                      : finalRide.rideType.name,
+                  plateNumber: mergedCaptain.vehicleNumber,
+                );
+              }
+            }
+
             state = state.copyWith(
               currentRide: finalRide,
+              liveDriverLocation: syncedLiveLoc,
               polylinePoints: points,
             );
-            if (points.length <= 2) {
-              fetchRouteForActiveRide(ride);
+            if (syncedLiveLoc != null &&
+                syncedLiveLoc.lat != 0.0 &&
+                syncedLiveLoc.lng != 0.0) {
+              _maybeRefreshLiveRoute(
+                finalRide,
+                LatLng(syncedLiveLoc.lat, syncedLiveLoc.lng),
+              );
+            } else if (points.length <= 2) {
+              fetchRouteForActiveRide(finalRide);
             }
             if ((mergedCaptain == null ||
                     mergedCaptain.name == 'Captain' ||
@@ -1196,11 +1289,15 @@ class RideNotifier extends StateNotifier<RideState> {
     _pollingTimer = null;
   }
 
+  String? _lastCancelMessage;
+  String? get lastCancelMessage => _lastCancelMessage;
+
   Future<bool> cancelActiveRide(
     String rideId, {
     String? reason,
     String? code,
   }) async {
+    _lastCancelMessage = null;
     final finalReason = reason ?? 'Changed my mind';
     print('🚀 [API Request] Cancelling ride: $rideId (Reason: $finalReason, Code: $code)');
 
@@ -1231,6 +1328,13 @@ class RideNotifier extends StateNotifier<RideState> {
         rideId,
         CancelRideRequest(reason: finalReason, code: code),
       );
+      _lastCancelMessage = response.message;
+      if (response.isSuccess) {
+        // Refresh wallet balance & pending cancellation dues silently
+        try {
+          _ref.read(walletProvider.notifier).loadWallet(showLoader: false);
+        } catch (_) {}
+      }
       print(
         '🚀 [API Call Result] cancelActiveRide success: ${response.isSuccess}',
       );
@@ -1241,13 +1345,64 @@ class RideNotifier extends StateNotifier<RideState> {
     }
   }
 
-  /// Fetches actual road driving route for an active ride if not already loaded
-  Future<void> fetchRouteForActiveRide(RideModel ride) async {
-    if (ride.pickupLat == 0.0 || ride.dropLat == 0.0) return;
+  /// Throttled live route refresh as driver moves toward pickup (accepted) or drop (inProgress)
+  void _maybeRefreshLiveRoute(RideModel ride, LatLng driverPos) {
+    if (ride.status != RideStatus.accepted &&
+        ride.status != RideStatus.inProgress) {
+      return;
+    }
+    final now = DateTime.now();
+    final statusChanged = _lastLiveRouteStatus != ride.status;
+    final movedEnough = _lastLiveRouteOrigin == null ||
+        (_lastLiveRouteOrigin!.latitude - driverPos.latitude).abs() > 0.0008 ||
+        (_lastLiveRouteOrigin!.longitude - driverPos.longitude).abs() > 0.0008;
+    final enoughTimeElapsed = _lastLiveRouteFetchAt == null ||
+        now.difference(_lastLiveRouteFetchAt!).inSeconds >= 12;
+    final hasNoRoute = state.polylinePoints.length <= 2;
+
+    if (statusChanged || hasNoRoute || (movedEnough && enoughTimeElapsed)) {
+      _lastLiveRouteFetchAt = now;
+      _lastLiveRouteOrigin = driverPos;
+      _lastLiveRouteStatus = ride.status;
+      fetchRouteForActiveRide(ride, driverPos: driverPos);
+    }
+  }
+
+  /// Fetches actual road driving route for an active ride:
+  /// - accepted + live driverPos -> Captain's live location to Pickup
+  /// - inProgress + live driverPos -> Captain's live location to Drop
+  /// - fallback -> Pickup to Drop
+  Future<void> fetchRouteForActiveRide(RideModel ride, {LatLng? driverPos}) async {
+    double originLat = ride.pickupLat;
+    double originLng = ride.pickupLng;
+    double destLat = ride.dropLat;
+    double destLng = ride.dropLng;
+
+    if (driverPos != null &&
+        driverPos.latitude != 0.0 &&
+        driverPos.longitude != 0.0) {
+      if (ride.status == RideStatus.accepted &&
+          ride.pickupLat != 0.0 &&
+          ride.pickupLng != 0.0) {
+        originLat = driverPos.latitude;
+        originLng = driverPos.longitude;
+        destLat = ride.pickupLat;
+        destLng = ride.pickupLng;
+      } else if (ride.status == RideStatus.inProgress &&
+          ride.dropLat != 0.0 &&
+          ride.dropLng != 0.0) {
+        originLat = driverPos.latitude;
+        originLng = driverPos.longitude;
+        destLat = ride.dropLat;
+        destLng = ride.dropLng;
+      }
+    }
+
+    if (originLat == 0.0 || destLat == 0.0) return;
     try {
       final routeRequest = RouteRequest(
-        origin: RoutePoint(lat: ride.pickupLat, lng: ride.pickupLng),
-        destination: RoutePoint(lat: ride.dropLat, lng: ride.dropLng),
+        origin: RoutePoint(lat: originLat, lng: originLng),
+        destination: RoutePoint(lat: destLat, lng: destLng),
       );
       final routeResponse = await _rideRepository.getRoute(routeRequest);
       if (routeResponse.isSuccess && routeResponse.data != null) {
@@ -1393,6 +1548,17 @@ final cancelReasonsProvider = FutureProvider<List<CancelReasonModel>>((ref) asyn
     CancelReasonModel(code: 'fare_issue', label: 'Expected lower fare or payment issue'),
     CancelReasonModel(code: 'other', label: 'Other reason'),
   ];
+});
+
+final cancelPreviewProvider =
+    FutureProvider.autoDispose.family<CancelPreviewModel?, String>((ref, rideId) async {
+  if (rideId.trim().isEmpty) return null;
+  final repository = ref.watch(rideRepositoryProvider);
+  final response = await repository.getCancelPreview(rideId);
+  if (response.isSuccess && response.data != null) {
+    return CancelPreviewModel.fromJson(response.data!);
+  }
+  return null;
 });
 
 final centerMapProvider = StateProvider<LatLng?>((ref) => null);

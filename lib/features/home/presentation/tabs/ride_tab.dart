@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gap/gap.dart';
@@ -20,10 +21,12 @@ import '../notifications_screen.dart';
 import '../promo_offers_screen.dart';
 import '../ride_chat_screen.dart';
 import '../safety_toolkit_screen.dart';
+import '../wallet_screen.dart';
 import '../../providers/ride_chat_provider.dart';
 import '../widgets/cancel_ride_bottom_sheet.dart';
 import '../widgets/home_shimmer_loading.dart';
 import '../widgets/rate_captain_dialog.dart';
+import '../widgets/rider_waiting_banner.dart';
 import '../widgets/trip_completion_payment_dialog.dart';
 
 class RideTab extends ConsumerStatefulWidget {
@@ -80,6 +83,19 @@ class _RideTabState extends ConsumerState<RideTab> {
           .read(rideProvider.notifier)
           .updatePickupFromCoordinates(const LatLng(28.6139, 77.2090));
     }
+  }
+
+  double _haversineKm(double lat1, double lon1, double lat2, double lon2) {
+    const double earthRadiusKm = 6371.0;
+    final double dLat = (lat2 - lat1) * math.pi / 180.0;
+    final double dLon = (lon2 - lon1) * math.pi / 180.0;
+    final double a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+        math.cos(lat1 * math.pi / 180.0) *
+            math.cos(lat2 * math.pi / 180.0) *
+            math.sin(dLon / 2) *
+            math.sin(dLon / 2);
+    final double c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+    return earthRadiusKm * c;
   }
 
   String _getVehicleImageAsset(String vehicleTypeName) {
@@ -707,20 +723,52 @@ class _RideTabState extends ConsumerState<RideTab> {
       headerSubtitle = 'Trip is active • Sit back and relax';
     }
 
-    String badgeText = '1 min away • 0.2 km';
-    if (liveUpdate != null && liveUpdate.speed > 0) {
+    // Real-time distance & ETA calculated from live captain GPS (never hardcoded)
+    final double? driverLat = liveUpdate?.lat ?? captain?.currentLat;
+    final double? driverLng = liveUpdate?.lng ?? captain?.currentLng;
+    final bool hasDriverCoords =
+        driverLat != null &&
+        driverLng != null &&
+        (driverLat != 0.0 || driverLng != 0.0);
+
+    double? liveDistKm;
+    int? liveEtaMins;
+    if (hasDriverCoords) {
+      final double targetLat = isInProgress ? ride.dropLat : ride.pickupLat;
+      final double targetLng = isInProgress ? ride.dropLng : ride.pickupLng;
+      if (targetLat != 0.0 || targetLng != 0.0) {
+        liveDistKm = _haversineKm(driverLat, driverLng, targetLat, targetLng);
+        final speedKmh = (liveUpdate != null && liveUpdate.speed > 5)
+            ? liveUpdate.speed
+            : 22.0;
+        liveEtaMins = math.max(1, ((liveDistKm / speedKmh) * 60).round());
+      }
+    }
+
+    String badgeText = 'Live GPS';
+    if (liveDistKm != null && liveEtaMins != null) {
+      badgeText =
+          '$liveEtaMins min away • ${liveDistKm.toStringAsFixed(1)} km';
+    } else if (liveUpdate != null && liveUpdate.speed > 0) {
       badgeText = '${liveUpdate.speed.toStringAsFixed(1)} km/h • Live';
     }
     Color badgeColor = AppColors.success;
     if (isInProgress) {
-      badgeText = liveUpdate != null && liveUpdate.speed > 0
-          ? 'Trip Active • ${liveUpdate.speed.toStringAsFixed(0)} km/h'
-          : 'Trip Active 🟢';
+      badgeText = (liveDistKm != null && liveEtaMins != null)
+          ? '$liveEtaMins min • ${liveDistKm.toStringAsFixed(1)} km left'
+          : (liveUpdate != null && liveUpdate.speed > 0
+              ? 'Trip Active • ${liveUpdate.speed.toStringAsFixed(0)} km/h'
+              : 'Trip Active 🟢');
       badgeColor = AppColors.primary;
     } else if (isArrived) {
       badgeText = 'Arrived 📍';
       badgeColor = Colors.orange.shade800;
     }
+
+    final double displayFare = ride.fare > 0
+        ? ride.fare
+        : (rideState.estimatedFare > 0 ? rideState.estimatedFare : 0.0);
+    final String paymentLabel = rideState.selectedPaymentMethod.toUpperCase();
 
     final otpCode = ride.otp ?? '';
     final showOtpInHeader = !isInProgress && !isSearching && otpCode.isNotEmpty;
@@ -899,7 +947,96 @@ class _RideTabState extends ConsumerState<RideTab> {
               ),
           ],
         ),
-        const Gap(12),
+        if (isArrived) RiderWaitingBanner(rideId: ride.rideId),
+        const Gap(10),
+
+        // Always-Visible Trip Fare & Payment Summary Card (Searching / Accepted / Arrived / In-Progress)
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF8FAFC),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: AppColors.primary.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(
+                  Icons.currency_rupee_rounded,
+                  color: AppColors.primary,
+                  size: 18,
+                ),
+              ),
+              const Gap(10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Text(
+                          'Trip Fare',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                        const Gap(6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 1.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEFF6FF),
+                            borderRadius: BorderRadius.circular(5),
+                            border: Border.all(color: const Color(0xFFBFDBFE)),
+                          ),
+                          child: Text(
+                            paymentLabel,
+                            style: const TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF1D4ED8),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const Gap(2),
+                    Text(
+                      ride.dropAddress.isNotEmpty
+                          ? 'To: ${ride.dropAddress}'
+                          : 'Estimated trip fare',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: AppColors.textSecondary,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              const Gap(8),
+              Text(
+                '₹${displayFare.toStringAsFixed(0)}',
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w900,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const Gap(10),
 
         // Booked For Someone Else Banner (if applicable)
         if (ride.isForSomeoneElse) ...[
@@ -1568,6 +1705,7 @@ class _RideTabState extends ConsumerState<RideTab> {
                       final currentContext = context;
                       final selectedReason = await CancelRideBottomSheet.show(
                         currentContext,
+                        rideId: ride.rideId,
                       );
                       if (selectedReason == null) {
                         return; // Rider cancelled the dialog / tapped Don't Cancel
@@ -1591,11 +1729,14 @@ class _RideTabState extends ConsumerState<RideTab> {
                           _isCancelling = false;
                         });
                         if (success) {
+                          final serverMsg =
+                              ref.read(rideProvider.notifier).lastCancelMessage;
                           AppSnackBar.showSuccess(
                             currentContext,
                             title: 'Ride Cancelled',
-                            message:
-                                'Your ride has been cancelled successfully.',
+                            message: (serverMsg != null && serverMsg.isNotEmpty)
+                                ? serverMsg
+                                : 'Your ride has been cancelled successfully.',
                           );
                         } else {
                           AppSnackBar.showError(
@@ -2222,6 +2363,64 @@ class _RideTabState extends ConsumerState<RideTab> {
         const Gap(16),
 
         // Available Vehicles List
+        if (!rideState.isCalculatingFare &&
+            estimates.isNotEmpty &&
+            estimates.first.pendingCancellationDues > 0)
+          Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFFBEB),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFFDE68A)),
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.receipt_long_rounded,
+                  color: Color(0xFFB45309),
+                  size: 18,
+                ),
+                const Gap(8),
+                Expanded(
+                  child: Text(
+                    'Fares include ₹${estimates.first.pendingCancellationDues.toStringAsFixed(0)} pending cancellation fee.',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF92400E),
+                    ),
+                  ),
+                ),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: () async {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const WalletScreen()),
+                    );
+                    if (mounted &&
+                        rideState.pickupLocation != null &&
+                        rideState.dropLocation != null) {
+                      ref.read(rideProvider.notifier).calculateFare();
+                    }
+                  },
+                  child: const Text(
+                    'Pay Now',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         if (rideState.isCalculatingFare)
           const Center(
             child: Padding(
@@ -2327,6 +2526,17 @@ class _RideTabState extends ConsumerState<RideTab> {
                                 color: AppColors.textSecondary,
                               ),
                             ),
+                            if (estimate.pendingCancellationDues > 0) ...[
+                              const Gap(2),
+                              Text(
+                                'Ride ₹${(estimate.rideFare ?? (estimate.fare - estimate.pendingCancellationDues)).toStringAsFixed(0)} + ₹${estimate.pendingCancellationDues.toStringAsFixed(0)} dues',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFFB45309),
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),

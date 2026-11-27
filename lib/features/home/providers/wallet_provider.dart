@@ -8,6 +8,8 @@ class WalletState {
   final bool isLoading;
   final bool isLoadingMore;
   final double balance;
+  final double pendingDues;
+  final List<PendingDueItemModel> pendingDuesItems;
   final String currency;
   final List<WalletTransactionModel> transactions;
   final int currentPage;
@@ -18,6 +20,8 @@ class WalletState {
     this.isLoading = false,
     this.isLoadingMore = false,
     this.balance = 0.0,
+    this.pendingDues = 0.0,
+    this.pendingDuesItems = const [],
     this.currency = 'INR',
     this.transactions = const [],
     this.currentPage = 1,
@@ -26,11 +30,15 @@ class WalletState {
   });
 
   bool get hasMore => currentPage < totalPages;
+  bool get hasPendingDues => pendingDues > 0;
+  bool get canPayDuesWithWallet => pendingDues > 0 && balance >= pendingDues;
 
   WalletState copyWith({
     bool? isLoading,
     bool? isLoadingMore,
     double? balance,
+    double? pendingDues,
+    List<PendingDueItemModel>? pendingDuesItems,
     String? currency,
     List<WalletTransactionModel>? transactions,
     int? currentPage,
@@ -42,6 +50,8 @@ class WalletState {
       isLoading: isLoading ?? this.isLoading,
       isLoadingMore: isLoadingMore ?? this.isLoadingMore,
       balance: balance ?? this.balance,
+      pendingDues: pendingDues ?? this.pendingDues,
+      pendingDuesItems: pendingDuesItems ?? this.pendingDuesItems,
       currency: currency ?? this.currency,
       transactions: transactions ?? this.transactions,
       currentPage: currentPage ?? this.currentPage,
@@ -63,8 +73,19 @@ class WalletNotifier extends StateNotifier<WalletState> {
         final parsed = rawBalance is num
             ? rawBalance.toDouble()
             : double.tryParse(rawBalance?.toString() ?? '');
-        if (parsed != null && mounted) {
-          state = state.copyWith(balance: parsed, clearError: true);
+        final rawDues = data['pendingDues'] ?? data['remainingPendingDues'];
+        final parsedDues = rawDues is num
+            ? rawDues.toDouble()
+            : double.tryParse(rawDues?.toString() ?? '');
+        if ((parsed != null || parsedDues != null) && mounted) {
+          state = state.copyWith(
+            balance: parsed ?? state.balance,
+            pendingDues: parsedDues ?? state.pendingDues,
+            pendingDuesItems: parsedDues != null && parsedDues <= 0
+                ? const []
+                : state.pendingDuesItems,
+            clearError: true,
+          );
         }
       });
     }
@@ -87,6 +108,8 @@ class WalletNotifier extends StateNotifier<WalletState> {
     final txRes = await txFuture;
 
     double resolvedBalance = state.balance;
+    double resolvedPendingDues = state.pendingDues;
+    List<PendingDueItemModel> resolvedDuesItems = state.pendingDuesItems;
     String resolvedCurrency = state.currency;
     List<WalletTransactionModel> resolvedTx = state.transactions;
     int currentPage = 1;
@@ -95,6 +118,8 @@ class WalletNotifier extends StateNotifier<WalletState> {
 
     if (balanceRes.isSuccess && balanceRes.data != null) {
       resolvedBalance = balanceRes.data!.balance;
+      resolvedPendingDues = balanceRes.data!.pendingDues;
+      resolvedDuesItems = balanceRes.data!.pendingDuesItems;
       resolvedCurrency = balanceRes.data!.currency;
     } else {
       errorMsg = balanceRes.message;
@@ -115,6 +140,8 @@ class WalletNotifier extends StateNotifier<WalletState> {
     state = state.copyWith(
       isLoading: false,
       balance: resolvedBalance,
+      pendingDues: resolvedPendingDues,
+      pendingDuesItems: resolvedDuesItems,
       currency: resolvedCurrency,
       transactions: resolvedTx,
       currentPage: currentPage,
@@ -154,6 +181,16 @@ class WalletNotifier extends StateNotifier<WalletState> {
 
   void applyTopupBalance(double? newBalance) {
     updateBalance(newBalance);
+  }
+
+  void updatePendingDues(double? pendingDues) {
+    if (pendingDues != null && mounted) {
+      state = state.copyWith(
+        pendingDues: pendingDues,
+        pendingDuesItems: pendingDues <= 0 ? const [] : state.pendingDuesItems,
+        clearError: true,
+      );
+    }
   }
 }
 

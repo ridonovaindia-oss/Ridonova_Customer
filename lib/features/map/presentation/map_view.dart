@@ -28,15 +28,34 @@ class _MapViewWidgetState extends ConsumerState<MapViewWidget> with SingleTicker
   double _animTargetHeading = 0.0;
   LatLng? _animatedDriverPos;
   double _animatedDriverHeading = 0.0;
+  DateTime? _lastCameraFollowAt;
+  bool _hasFittedActiveRideBounds = false;
 
   static const LatLng _defaultLocation = LatLng(28.6139, 77.2090); // New Delhi
 
   @override
   void initState() {
     super.initState();
-    _animController = AnimationController(vsync: this, duration: const Duration(milliseconds: 1500));
+    _animController = AnimationController(vsync: this, duration: const Duration(milliseconds: 1200));
     _animController!.addListener(_onAnimationTick);
     _loadCustomMarkerIcons();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final s = ref.read(rideProvider);
+      if (s.liveDriverLocation != null) {
+        _updateDriverPositionAndAnimate(
+          LatLng(s.liveDriverLocation!.lat, s.liveDriverLocation!.lng),
+          s.liveDriverLocation!.heading,
+        );
+      } else if (s.currentRide?.captain?.currentLat != null &&
+          s.currentRide?.captain?.currentLng != null) {
+        _updateDriverPositionAndAnimate(
+          LatLng(s.currentRide!.captain!.currentLat!, s.currentRide!.captain!.currentLng!),
+          0.0,
+        );
+      }
+    });
   }
 
   void _onAnimationTick() {
@@ -64,6 +83,8 @@ class _MapViewWidgetState extends ConsumerState<MapViewWidget> with SingleTicker
   }
 
   void _updateDriverPositionAndAnimate(LatLng newPos, double newHeading) {
+    if (newPos.latitude == 0.0 && newPos.longitude == 0.0) return;
+
     if (_animatedDriverPos == null) {
       _animatedDriverPos = newPos;
       _animatedDriverHeading = newHeading;
@@ -75,15 +96,37 @@ class _MapViewWidgetState extends ConsumerState<MapViewWidget> with SingleTicker
       return;
     }
 
-    // Distance threshold check - if too far (e.g. initial set), snap instantly, otherwise smooth animate
-    if (_isFar(_animatedDriverPos!, newPos)) {
-      _animOldPos = _animatedDriverPos;
-      _animTargetPos = newPos;
-      _animOldHeading = _animatedDriverHeading;
-      _animTargetHeading = newHeading;
-
-      _animController!.forward(from: 0.0);
+    // Ignore duplicate target coordinates so animation never restarts mid-flight
+    if (_animTargetPos != null && !_isDriverMoved(_animTargetPos!, newPos)) {
+      if ((newHeading - _animTargetHeading).abs() > 5.0 && mounted) {
+        setState(() {
+          _animatedDriverHeading = newHeading;
+          _animTargetHeading = newHeading;
+        });
+      }
+      return;
     }
+
+    // Smoothly interpolate from current rendered position to the new live coordinate
+    _animOldPos = _animatedDriverPos;
+    _animTargetPos = newPos;
+    _animOldHeading = _animatedDriverHeading;
+    _animTargetHeading = newHeading;
+    _animController!.forward(from: 0.0);
+
+    // Smoothly keep live driver in view (throttled to avoid jarring camera jumps)
+    final now = DateTime.now();
+    if (_mapController != null &&
+        (_lastCameraFollowAt == null ||
+            now.difference(_lastCameraFollowAt!).inSeconds >= 3)) {
+      _lastCameraFollowAt = now;
+      _mapController?.animateCamera(CameraUpdate.newLatLng(newPos));
+    }
+  }
+
+  bool _isDriverMoved(LatLng p1, LatLng p2) {
+    return (p1.latitude - p2.latitude).abs() > 0.00001 ||
+        (p1.longitude - p2.longitude).abs() > 0.00001;
   }
 
   Future<BitmapDescriptor> _createPickupMarkerIcon({double fontSize = 14.0}) async {
@@ -228,26 +271,71 @@ class _MapViewWidgetState extends ConsumerState<MapViewWidget> with SingleTicker
     final showMapShimmer = !_hasInitialLocation && activeRide == null;
 
     ref.listen(rideProvider, (previous, next) {
-      if (next.currentRide != null && next.currentRide != previous?.currentRide) {
-        if (next.polylinePoints.isNotEmpty) {
-          _fitBounds(next.polylinePoints);
+      if (next.currentRide == null) {
+        if (_animatedDriverPos != null) {
+          _animController?.stop();
+          _animatedDriverPos = null;
+          _animOldPos = null;
+          _animTargetPos = null;
+          _hasFittedActiveRideBounds = false;
         }
-      } else if (next.pickupLocation != null && next.pickupLocation != previous?.pickupLocation && next.currentRide == null) {
-        if (_currentCameraTarget == null || _isFar(_currentCameraTarget!, next.pickupLocation!)) {
-          // Move instantly on first location lock so user doesn't see Delhi-to-city flyover behind shimmer
-          _animateToLocation(next.pickupLocation!, instant: previous?.pickupLocation == null);
+        if (next.pickupLocation != null &&
+            next.pickupLocation != previous?.pickupLocation) {
+          if (_currentCameraTarget == null ||
+              _isFar(_currentCameraTarget!, next.pickupLocation!)) {
+            _animateToLocation(
+              next.pickupLocation!,
+              instant: previous?.pickupLocation == null,
+            );
+          }
+        }
+        return;
+      }
+
+      // 1. Trigger smooth marker animation ONLY when live coordinates actually update (never inside build!)
+      final nextLive = next.liveDriverLocation;
+      final prevLive = previous?.liveDriverLocation;
+      if (nextLive != null &&
+          (prevLive == null ||
+              nextLive.lat != prevLive.lat ||
+              nextLive.lng != prevLive.lng ||
+              nextLive.heading != prevLive.heading)) {
+        _updateDriverPositionAndAnimate(
+          LatLng(nextLive.lat, nextLive.lng),
+          nextLive.heading,
+        );
+      } else if (nextLive == null &&
+          next.currentRide?.captain?.currentLat != null &&
+          next.currentRide?.captain?.currentLng != null &&
+          (next.currentRide?.captain?.currentLat !=
+                  previous?.currentRide?.captain?.currentLat ||
+              next.currentRide?.captain?.currentLng !=
+                  previous?.currentRide?.captain?.currentLng)) {
+        _updateDriverPositionAndAnimate(
+          LatLng(
+            next.currentRide!.captain!.currentLat!,
+            next.currentRide!.captain!.currentLng!,
+          ),
+          0.0,
+        );
+      }
+
+      // 2. Fit camera bounds only when ride starts, status transitions, or polyline arrives first time
+      final rideChanged =
+          next.currentRide?.rideId != previous?.currentRide?.rideId;
+      final statusChanged =
+          next.currentRide?.status != previous?.currentRide?.status;
+      final polylineJustLoaded =
+          next.polylinePoints.isNotEmpty &&
+          (previous?.polylinePoints.isEmpty ?? true);
+
+      if (rideChanged || statusChanged || (polylineJustLoaded && !_hasFittedActiveRideBounds)) {
+        if (next.polylinePoints.isNotEmpty) {
+          _hasFittedActiveRideBounds = true;
+          _fitBounds(next.polylinePoints);
         }
       }
     });
-
-    // Check for live driver location stream update to trigger smooth interpolation
-    if (liveDriverUpdate != null) {
-      final newDriverPos = LatLng(liveDriverUpdate.lat, liveDriverUpdate.lng);
-      _updateDriverPositionAndAnimate(newDriverPos, liveDriverUpdate.heading);
-    } else if (activeRide?.captain?.currentLat != null && activeRide?.captain?.currentLng != null) {
-      final initialDriverPos = LatLng(activeRide!.captain!.currentLat!, activeRide.captain!.currentLng!);
-      _updateDriverPositionAndAnimate(initialDriverPos, 0.0);
-    }
 
     final Set<Marker> markers = {};
     final Set<Polyline> polylines = {};

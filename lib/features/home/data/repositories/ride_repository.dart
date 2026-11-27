@@ -35,6 +35,7 @@ abstract class RideRepository {
   Future<ApiResponse<CaptainModel>> getDriverProfile(String rideId);
   Future<ApiResponse<bool>> verifyPlatePhoto(String rideId, PlateVerifyRequest request);
   Future<ApiResponse<String>> getRideOtp(String rideId);
+  Future<ApiResponse<RiderWaitingModel>> getWaitingDetails(String rideId);
   Future<ApiResponse<Map<String, dynamic>>> getCancelPreview(String rideId);
   Future<ApiResponse<bool>> cancelRideWithReason(String rideId, CancelRideRequest request);
   Future<ApiResponse<List<CancelReasonModel>>> getCancelReasons();
@@ -388,6 +389,19 @@ class RideRepositoryImpl implements RideRepository {
           return data['otp']?.toString() ?? data['otp_code']?.toString() ?? '';
         }
         return data?.toString() ?? '';
+      },
+    );
+  }
+
+  @override
+  Future<ApiResponse<RiderWaitingModel>> getWaitingDetails(String rideId) async {
+    return await apiService.get<RiderWaitingModel>(
+      ApiEndpoints.riderWaitingDetails(rideId),
+      fromJson: (json) {
+        final data = json is Map && json['data'] is Map
+            ? Map<String, dynamic>.from(json['data'] as Map)
+            : (json is Map ? Map<String, dynamic>.from(json) : <String, dynamic>{});
+        return RiderWaitingModel.fromJson(data);
       },
     );
   }

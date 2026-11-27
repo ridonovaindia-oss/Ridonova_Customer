@@ -48,8 +48,11 @@ class ApiEndpoints {
   static String riderVerifyPlate(String rideId) =>
       '/api/rider/rides/$rideId/plate-verify';
   static String riderGetOtp(String rideId) => '/api/rider/rides/$rideId/otp';
+  static String riderWaitingDetails(String rideId) =>
+      '/api/rider/rides/$rideId/waiting';
 
   // 6. Cancellation & History Endpoints
+  static const String riderCancellationPolicy = '/api/rider/cancellation-policy';
   static String riderCancelPreview(String rideId) =>
       '/api/rider/rides/$rideId/cancel-preview';
   static String riderCancelRide(String rideId) =>
@@ -96,11 +99,18 @@ class ApiEndpoints {
   static const String paymentHistory = '/api/rider/payment/history';
   static const String razorpayRefund = '/api/rider/payment/razorpay/refund';
 
-  // Customer Wallet & Top-Up Endpoints
+  // Customer Wallet, Top-Up & Cancellation Dues Endpoints
   static const String walletRazorpayCreateOrder =
       '/api/rider/wallet/razorpay/create-order';
   static const String walletRazorpayVerify =
       '/api/rider/wallet/razorpay/verify';
+  static const String walletDues = '/api/rider/wallet/dues';
+  static const String walletDuesPayWithWallet =
+      '/api/rider/wallet/dues/pay-with-wallet';
+  static const String walletDuesRazorpayCreateOrder =
+      '/api/rider/wallet/dues/create-order';
+  static const String walletDuesRazorpayVerify =
+      '/api/rider/wallet/dues/verify';
   static const String walletBalance = '/api/rider/wallet';
   static const String walletTransactions = '/api/rider/wallet/transactions';
 

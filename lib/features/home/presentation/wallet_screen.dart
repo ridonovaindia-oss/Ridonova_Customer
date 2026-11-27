@@ -87,6 +87,40 @@ class _WalletScreenState extends ConsumerState<WalletScreen> {
     }
   }
 
+  Future<void> _handlePayDuesViaRazorpay(double amount) async {
+    if (amount <= 0) return;
+    final user = ref.read(authProvider).user;
+    final initiated = await ref
+        .read(paymentProvider.notifier)
+        .initiateCancellationDuesPayment(
+          amount: amount,
+          userName: user?.fullName ?? '',
+          userPhone: user?.phone ?? '',
+          userEmail: user?.email ?? '',
+        );
+    if (!mounted) return;
+    if (!initiated) {
+      final err =
+          ref.read(paymentProvider).errorMessage ??
+          'Could not initiate dues payment.';
+      AppSnackBar.showError(context, title: 'Payment Failed', message: err);
+    }
+  }
+
+  Future<void> _handlePayDuesFromWallet(double amount) async {
+    if (amount <= 0) return;
+    final ok = await ref
+        .read(paymentProvider.notifier)
+        .payCancellationDuesWithWallet(amount: amount);
+    if (!mounted) return;
+    if (!ok) {
+      final err =
+          ref.read(paymentProvider).errorMessage ??
+          'Could not pay cancellation dues from wallet.';
+      AppSnackBar.showError(context, title: 'Payment Failed', message: err);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final walletState = ref.watch(walletProvider);
@@ -94,23 +128,35 @@ class _WalletScreenState extends ConsumerState<WalletScreen> {
     final isTopupProcessing =
         paymentState.isProcessing &&
         paymentState.purpose == PaymentFlowPurpose.walletTopup;
+    final isDuesProcessing =
+        paymentState.isProcessing &&
+        paymentState.purpose == PaymentFlowPurpose.cancellationDues;
 
     ref.listen<PaymentState>(paymentProvider, (previous, next) {
       if (!(ModalRoute.of(context)?.isCurrent ?? false)) return;
-      if (next.purpose != PaymentFlowPurpose.walletTopup) return;
+      if (next.purpose != PaymentFlowPurpose.walletTopup &&
+          next.purpose != PaymentFlowPurpose.cancellationDues) {
+        return;
+      }
 
       if (next.isSuccess && previous?.isSuccess != true) {
+        final isDues = next.purpose == PaymentFlowPurpose.cancellationDues;
         AppSnackBar.showSuccess(
           context,
-          title: 'Wallet Credited',
+          title: isDues ? 'Dues Cleared' : 'Wallet Credited',
           message:
-              next.successMessage ?? 'Money added to your wallet successfully!',
+              next.successMessage ??
+              (isDues
+                  ? 'Pending cancellation dues paid successfully!'
+                  : 'Money added to your wallet successfully!'),
         );
       } else if (next.errorMessage != null &&
           previous?.errorMessage != next.errorMessage) {
         AppSnackBar.showError(
           context,
-          title: 'Top-Up Notice',
+          title: next.purpose == PaymentFlowPurpose.cancellationDues
+              ? 'Dues Payment Notice'
+              : 'Top-Up Notice',
           message: next.errorMessage!,
         );
       }
@@ -246,6 +292,161 @@ class _WalletScreenState extends ConsumerState<WalletScreen> {
                 ),
               ),
               const Gap(20),
+
+              // 1.5 Pending Cancellation Dues Card (Option 1 Flow)
+              if (walletState.hasPendingDues) ...[
+                Container(
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFFBEB),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: const Color(0xFFFDE68A), width: 1.4),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEF3C7),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: const Icon(
+                              Icons.receipt_long_rounded,
+                              color: Color(0xFFB45309),
+                              size: 20,
+                            ),
+                          ),
+                          const Gap(10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Pending Cancellation Dues',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFF92400E),
+                                  ),
+                                ),
+                                Text(
+                                  'Auto-included in next ride or pay now',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: Colors.brown.shade600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Text(
+                            '₹${walletState.pendingDues.toStringAsFixed(2)}',
+                            style: const TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w900,
+                              color: Color(0xFFB45309),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (walletState.pendingDuesItems.isNotEmpty) ...[
+                        const Gap(12),
+                        ...walletState.pendingDuesItems.map(
+                          (item) => Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    '${item.rideNumber ?? 'Cancelled Ride'} • ${item.reason}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      color: Color(0xFF78350F),
+                                    ),
+                                  ),
+                                ),
+                                const Gap(8),
+                                Text(
+                                  '₹${item.amount.toStringAsFixed(2)}',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFF92400E),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                      const Gap(14),
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFFD97706),
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          onPressed: isDuesProcessing
+                              ? null
+                              : () => _handlePayDuesViaRazorpay(walletState.pendingDues),
+                          icon: isDuesProcessing
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(Icons.payment_rounded, size: 18),
+                          label: Text(
+                            isDuesProcessing
+                                ? 'Processing...'
+                                : 'Pay ₹${walletState.pendingDues.toStringAsFixed(2)} via Razorpay',
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                          ),
+                        ),
+                      ),
+                      if (walletState.canPayDuesWithWallet) ...[
+                        const Gap(8),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFF92400E),
+                              side: const BorderSide(color: Color(0xFFD97706)),
+                              padding: const EdgeInsets.symmetric(vertical: 11),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            onPressed: isDuesProcessing
+                                ? null
+                                : () => _handlePayDuesFromWallet(walletState.pendingDues),
+                            icon: const Icon(Icons.account_balance_wallet_outlined, size: 17),
+                            label: const Text(
+                              'Pay Using Wallet Balance',
+                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const Gap(20),
+              ],
 
               // 2. Add Money Card
               Container(

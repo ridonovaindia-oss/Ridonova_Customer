@@ -58,6 +58,8 @@ class FareEstimateModel {
   final String vehicleTypeName;
   final RideType rideType;
   final double fare;
+  final double? rideFare;
+  final double pendingCancellationDues;
   final double distanceKm;
   final int durationMinutes;
   final int etaMinutes;
@@ -68,6 +70,8 @@ class FareEstimateModel {
     required this.vehicleTypeName,
     required this.rideType,
     required this.fare,
+    this.rideFare,
+    this.pendingCancellationDues = 0.0,
     required this.distanceKm,
     required this.durationMinutes,
     required this.etaMinutes,
@@ -87,11 +91,18 @@ class FareEstimateModel {
       parsedType = RideType.cab;
     }
 
+    final totalFareVal = (json['totalFare'] ?? json['fare'] as num?)?.toDouble() ?? 0.0;
+    final pendingDuesVal = (json['pendingCancellationDues'] as num?)?.toDouble() ?? 0.0;
+    final rideFareVal = (json['rideFare'] as num?)?.toDouble() ??
+        (pendingDuesVal > 0 ? (totalFareVal - pendingDuesVal).clamp(0.0, totalFareVal) : totalFareVal);
+
     return FareEstimateModel(
       vehicleTypeId: json['vehicleTypeId']?.toString(),
       vehicleTypeName: json['vehicleTypeName']?.toString() ?? 'Ride',
       rideType: parsedType,
-      fare: (json['totalFare'] ?? json['fare'] as num?)?.toDouble() ?? 0.0,
+      fare: totalFareVal,
+      rideFare: rideFareVal,
+      pendingCancellationDues: pendingDuesVal,
       distanceKm: (json['distanceKm'] as num?)?.toDouble() ?? 0.0,
       durationMinutes: (json['durationMinutes'] as num?)?.toInt() ?? 0,
       etaMinutes: (json['etaMinutes'] as num?)?.toInt() ?? 3,
@@ -104,6 +115,8 @@ class FareEstimateModel {
     'vehicleTypeName': vehicleTypeName,
     'rideType': rideType.name,
     'fare': fare,
+    if (rideFare != null) 'rideFare': rideFare,
+    'pendingCancellationDues': pendingCancellationDues,
     'distanceKm': distanceKm,
     'durationMinutes': durationMinutes,
     'etaMinutes': etaMinutes,
@@ -663,6 +676,115 @@ class CancelRideRequest {
     'reason': reason,
     if (code != null && code!.isNotEmpty) 'code': code,
   };
+}
+
+/// Preview of cancellation fee & payment handling before rider confirms cancellation
+class CancelPreviewModel {
+  final double fee;
+  final bool free;
+  final double baseCancellationFee;
+  final double waitingCharge;
+  final int waitingSeconds;
+  final int freeWindowRemainingSeconds;
+  final bool cancellable;
+  final double walletBalance;
+  final double existingPendingDues;
+  final bool willDeductFromWallet;
+  final bool willAddToPendingDues;
+  final String message;
+  final String paymentNote;
+
+  const CancelPreviewModel({
+    this.fee = 0.0,
+    this.free = true,
+    this.baseCancellationFee = 0.0,
+    this.waitingCharge = 0.0,
+    this.waitingSeconds = 0,
+    this.freeWindowRemainingSeconds = 0,
+    this.cancellable = true,
+    this.walletBalance = 0.0,
+    this.existingPendingDues = 0.0,
+    this.willDeductFromWallet = false,
+    this.willAddToPendingDues = false,
+    this.message = '',
+    this.paymentNote = '',
+  });
+
+  factory CancelPreviewModel.fromJson(Map<String, dynamic> json) {
+    final feeVal = (json['fee'] ?? json['cancellationFee'] as num?)?.toDouble() ?? 0.0;
+    return CancelPreviewModel(
+      fee: feeVal,
+      free: json['free'] == true || feeVal <= 0,
+      baseCancellationFee: (json['baseCancellationFee'] as num?)?.toDouble() ?? feeVal,
+      waitingCharge: (json['waitingCharge'] as num?)?.toDouble() ?? 0.0,
+      waitingSeconds: (json['waitingSeconds'] as num?)?.toInt() ?? 0,
+      freeWindowRemainingSeconds: (json['freeWindowRemainingSeconds'] as num?)?.toInt() ?? 0,
+      cancellable: json['cancellable'] != false,
+      walletBalance: (json['walletBalance'] as num?)?.toDouble() ?? 0.0,
+      existingPendingDues: (json['existingPendingDues'] as num?)?.toDouble() ?? 0.0,
+      willDeductFromWallet: json['willDeductFromWallet'] == true,
+      willAddToPendingDues: json['willAddToPendingDues'] == true,
+      message: json['message']?.toString() ?? '',
+      paymentNote: json['paymentNote']?.toString() ?? '',
+    );
+  }
+}
+
+/// Live waiting countdown & waiting charge model once captain arrives at pickup (Section 5.24)
+class RiderWaitingModel {
+  final bool isArrived;
+  final String phase; // 'none' | 'free' | 'charging' | 'driver_cancel_eligible'
+  final int waitingSeconds;
+  final int freeWaitingWindowSeconds;
+  final int freeRemainingSeconds;
+  final int driverCancelThresholdSeconds;
+  final int driverCancelUnlockInSeconds;
+  final bool canDriverCancelWithWaitingFee;
+  final int billableWaitingMinutes;
+  final double waitingCharge;
+  final double waitingChargePerMinute;
+
+  const RiderWaitingModel({
+    this.isArrived = false,
+    this.phase = 'free',
+    this.waitingSeconds = 0,
+    this.freeWaitingWindowSeconds = 180,
+    this.freeRemainingSeconds = 180,
+    this.driverCancelThresholdSeconds = 300,
+    this.driverCancelUnlockInSeconds = 300,
+    this.canDriverCancelWithWaitingFee = false,
+    this.billableWaitingMinutes = 0,
+    this.waitingCharge = 0.0,
+    this.waitingChargePerMinute = 2.0,
+  });
+
+  factory RiderWaitingModel.fromJson(Map<String, dynamic> json) {
+    final waitSec = (json['waitingSeconds'] ?? json['waitingTimeSeconds'] as num?)?.toInt() ?? 0;
+    final freeSec = (json['freeWaitingWindowSeconds'] as num?)?.toInt() ?? 180;
+    final thresholdSec = (json['driverCancelThresholdSeconds'] as num?)?.toInt() ?? 300;
+    final rate = (json['waitingChargePerMinute'] as num?)?.toDouble() ?? 2.0;
+    final charge = (json['waitingCharge'] ?? json['waitingCharges'] as num?)?.toDouble() ?? 0.0;
+
+    return RiderWaitingModel(
+      isArrived: json['isArrived'] != false,
+      phase: json['phase']?.toString() ??
+          (waitSec >= thresholdSec
+              ? 'driver_cancel_eligible'
+              : (waitSec > freeSec ? 'charging' : 'free')),
+      waitingSeconds: waitSec,
+      freeWaitingWindowSeconds: freeSec,
+      freeRemainingSeconds: (json['freeRemainingSeconds'] as num?)?.toInt() ??
+          (freeSec - waitSec).clamp(0, freeSec).toInt(),
+      driverCancelThresholdSeconds: thresholdSec,
+      driverCancelUnlockInSeconds: (json['driverCancelUnlockInSeconds'] as num?)?.toInt() ??
+          (thresholdSec - waitSec).clamp(0, thresholdSec).toInt(),
+      canDriverCancelWithWaitingFee:
+          json['canDriverCancelWithWaitingFee'] == true || waitSec >= thresholdSec,
+      billableWaitingMinutes: (json['billableWaitingMinutes'] as num?)?.toInt() ?? 0,
+      waitingCharge: charge,
+      waitingChargePerMinute: rate,
+    );
+  }
 }
 
 /// Maps a raw vehicle type string (e.g. "Bike", "Auto", "Mini", "Sedan", "SUV", "Cab")
