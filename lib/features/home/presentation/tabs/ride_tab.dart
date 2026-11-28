@@ -723,7 +723,10 @@ class _RideTabState extends ConsumerState<RideTab> {
       headerSubtitle = 'Trip is active • Sit back and relax';
     }
 
-    // Real-time distance & ETA calculated from live captain GPS (never hardcoded)
+    // Real-time road distance & ETA:
+    // 1. Prefer live road route distance & duration from /api/places/route when available
+    // 2. Fall back to Haversine * 1.25 road factor with proper m/s -> km/h conversion
+    //    (Geolocator reports position.speed in m/s; 1 m/s = 3.6 km/h)
     final double? driverLat = liveUpdate?.lat ?? captain?.currentLat;
     final double? driverLng = liveUpdate?.lng ?? captain?.currentLng;
     final bool hasDriverCoords =
@@ -731,17 +734,43 @@ class _RideTabState extends ConsumerState<RideTab> {
         driverLng != null &&
         (driverLat != 0.0 || driverLng != 0.0);
 
+    final double? liveSpeedKmh =
+        (liveUpdate != null && liveUpdate.speed > 0)
+            ? (liveUpdate.speed * 3.6)
+            : null;
+
     double? liveDistKm;
     int? liveEtaMins;
+    final double? routeDistKm = rideState.liveRouteDistanceKm;
+    final int? routeDurMins = rideState.liveRouteDurationMinutes;
+
     if (hasDriverCoords) {
       final double targetLat = isInProgress ? ride.dropLat : ride.pickupLat;
       final double targetLng = isInProgress ? ride.dropLng : ride.pickupLng;
       if (targetLat != 0.0 || targetLng != 0.0) {
-        liveDistKm = _haversineKm(driverLat, driverLng, targetLat, targetLng);
-        final speedKmh = (liveUpdate != null && liveUpdate.speed > 5)
-            ? liveUpdate.speed
-            : 22.0;
-        liveEtaMins = math.max(1, ((liveDistKm / speedKmh) * 60).round());
+        final straightKm = _haversineKm(driverLat, driverLng, targetLat, targetLng);
+        // Use actual road route distance if it is consistent with current GPS distance; otherwise straightKm * 1.25
+        final estimatedRoadKm = (routeDistKm != null &&
+                routeDistKm > 0 &&
+                routeDistKm >= straightKm * 0.7 &&
+                routeDistKm <= math.max(straightKm * 2.5, straightKm + 2.0))
+            ? routeDistKm
+            : (straightKm * 1.25);
+        liveDistKm = estimatedRoadKm;
+
+        if (routeDurMins != null &&
+            routeDurMins > 0 &&
+            routeDistKm != null &&
+            estimatedRoadKm == routeDistKm) {
+          liveEtaMins = math.max(1, routeDurMins);
+        } else {
+          // Clamp effective speed to realistic Indian city road speeds (20–45 km/h; default 26 km/h)
+          // so brief stops / slow GPS readings never inflate 6.6 km into 49 mins.
+          final double effectiveSpeedKmh = (liveSpeedKmh != null && liveSpeedKmh >= 15.0)
+              ? liveSpeedKmh.clamp(20.0, 45.0)
+              : 26.0;
+          liveEtaMins = math.max(1, ((liveDistKm / effectiveSpeedKmh) * 60).round());
+        }
       }
     }
 
@@ -749,15 +778,15 @@ class _RideTabState extends ConsumerState<RideTab> {
     if (liveDistKm != null && liveEtaMins != null) {
       badgeText =
           '$liveEtaMins min away • ${liveDistKm.toStringAsFixed(1)} km';
-    } else if (liveUpdate != null && liveUpdate.speed > 0) {
-      badgeText = '${liveUpdate.speed.toStringAsFixed(1)} km/h • Live';
+    } else if (liveSpeedKmh != null && liveSpeedKmh > 1.0) {
+      badgeText = '${liveSpeedKmh.toStringAsFixed(0)} km/h • Live';
     }
     Color badgeColor = AppColors.success;
     if (isInProgress) {
       badgeText = (liveDistKm != null && liveEtaMins != null)
           ? '$liveEtaMins min • ${liveDistKm.toStringAsFixed(1)} km left'
-          : (liveUpdate != null && liveUpdate.speed > 0
-              ? 'Trip Active • ${liveUpdate.speed.toStringAsFixed(0)} km/h'
+          : (liveSpeedKmh != null && liveSpeedKmh > 1.0
+              ? 'Trip Active • ${liveSpeedKmh.toStringAsFixed(0)} km/h'
               : 'Trip Active 🟢');
       badgeColor = AppColors.primary;
     } else if (isArrived) {

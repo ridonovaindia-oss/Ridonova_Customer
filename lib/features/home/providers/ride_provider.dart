@@ -29,6 +29,8 @@ class RideState {
   final RideModel? currentRide;
   final RideModel? completedRide;
   final DriverLocationUpdate? liveDriverLocation;
+  final double? liveRouteDistanceKm;
+  final int? liveRouteDurationMinutes;
   final String selectedPaymentMethod;
   final bool isBookingForSomeoneElse;
   final String? passengerName;
@@ -58,6 +60,8 @@ class RideState {
     this.currentRide,
     this.completedRide,
     this.liveDriverLocation,
+    this.liveRouteDistanceKm,
+    this.liveRouteDurationMinutes,
     this.selectedPaymentMethod = 'cash',
     this.isBookingForSomeoneElse = false,
     this.passengerName,
@@ -94,6 +98,8 @@ class RideState {
     bool clearCompletedRide = false,
     DriverLocationUpdate? liveDriverLocation,
     bool clearLiveDriverLocation = false,
+    double? liveRouteDistanceKm,
+    int? liveRouteDurationMinutes,
     String? selectedPaymentMethod,
     bool? isBookingForSomeoneElse,
     String? passengerName,
@@ -137,6 +143,12 @@ class RideState {
       liveDriverLocation: clearLiveDriverLocation
           ? null
           : (liveDriverLocation ?? this.liveDriverLocation),
+      liveRouteDistanceKm: (clearCurrentRide || clearLiveDriverLocation)
+          ? null
+          : (liveRouteDistanceKm ?? this.liveRouteDistanceKm),
+      liveRouteDurationMinutes: (clearCurrentRide || clearLiveDriverLocation)
+          ? null
+          : (liveRouteDurationMinutes ?? this.liveRouteDurationMinutes),
       selectedPaymentMethod:
           selectedPaymentMethod ?? this.selectedPaymentMethod,
       isBookingForSomeoneElse:
@@ -1406,16 +1418,22 @@ class RideNotifier extends StateNotifier<RideState> {
       );
       final routeResponse = await _rideRepository.getRoute(routeRequest);
       if (routeResponse.isSuccess && routeResponse.data != null) {
-        final polylineStr = routeResponse.data!.polyline;
+        final routeData = routeResponse.data!;
+        final polylineStr = routeData.polyline;
+        List<LatLng>? decoded;
         if (polylineStr.isNotEmpty) {
           final polylinePointsPlugin = PolylinePoints();
           final result = polylinePointsPlugin.decodePolyline(polylineStr);
           if (result.length > 2) {
-            final decoded = result.map((p) => LatLng(p.latitude, p.longitude)).toList();
-            if (mounted) {
-              state = state.copyWith(polylinePoints: decoded);
-            }
+            decoded = result.map((p) => LatLng(p.latitude, p.longitude)).toList();
           }
+        }
+        if (mounted) {
+          state = state.copyWith(
+            polylinePoints: decoded ?? state.polylinePoints,
+            liveRouteDistanceKm: routeData.distanceKm > 0 ? routeData.distanceKm : state.liveRouteDistanceKm,
+            liveRouteDurationMinutes: routeData.durationMinutes > 0 ? routeData.durationMinutes : state.liveRouteDurationMinutes,
+          );
         }
       }
     } catch (e) {
