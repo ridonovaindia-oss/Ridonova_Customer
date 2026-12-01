@@ -6,6 +6,7 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 import '../../../core/network/api_response.dart';
 import '../../../core/services/socket_service.dart';
+import '../../../core/utils/polyline_route_tracker.dart';
 import '../data/models/ride_models.dart';
 import '../data/repositories/ride_repository.dart';
 import 'wallet_provider.dart';
@@ -196,11 +197,78 @@ class RideNotifier extends StateNotifier<RideState> {
   final Ref _ref;
   StreamSubscription? _locationSubscription;
   StreamSubscription? _statusSubscription;
+  StreamSubscription? _routeSubscription;
   final Set<String> _handledCompletedRideIds = {};
   int _nearbyDriversRequestSeq = 0;
-  DateTime? _lastLiveRouteFetchAt;
-  LatLng? _lastLiveRouteOrigin;
-  RideStatus? _lastLiveRouteStatus;
+
+  // Locked single-route tracker (matches Driver App polyline 1:1 with zero flicker)
+  List<LatLng> _lockedRoutePoints = const [];
+  String? _lockedRouteRideId;
+  RideStatus? _lockedRouteStatus;
+  String? _lockedRouteSignature;
+  int _lockedRouteSnapIndex = 0;
+  int _consecutiveOffRouteCount = 0;
+  DateTime? _lastRerouteAt;
+  bool _isFetchingRoute = false;
+
+  void _resetLockedRoute() {
+    _lockedRoutePoints = const [];
+    _lockedRouteRideId = null;
+    _lockedRouteStatus = null;
+    _lockedRouteSignature = null;
+    _lockedRouteSnapIndex = 0;
+    _consecutiveOffRouteCount = 0;
+    _lastRerouteAt = null;
+  }
+
+  String _routeSignature(List<LatLng> pts) {
+    if (pts.isEmpty) return '';
+    final first = pts.first;
+    final mid = pts[pts.length ~/ 2];
+    final last = pts.last;
+    return '${pts.length}:${first.latitude.toStringAsFixed(4)},${first.longitude.toStringAsFixed(4)}:${mid.latitude.toStringAsFixed(4)},${mid.longitude.toStringAsFixed(4)}:${last.latitude.toStringAsFixed(4)},${last.longitude.toStringAsFixed(4)}';
+  }
+
+  void _lockRoutePoints(
+    String rideId,
+    RideStatus status,
+    List<LatLng> points, {
+    double? distanceKm,
+    int? durationMinutes,
+    LatLng? currentDriverPos,
+  }) {
+    if (points.length < 2) return;
+    _lockedRouteRideId = rideId;
+    _lockedRouteStatus = status;
+    _lockedRoutePoints = List<LatLng>.unmodifiable(points);
+    _lockedRouteSignature = _routeSignature(points);
+    _lockedRouteSnapIndex = 0;
+    _consecutiveOffRouteCount = 0;
+
+    List<LatLng> displayPoints = points;
+    double? remDistKm = (distanceKm != null && distanceKm > 0) ? distanceKm : state.liveRouteDistanceKm;
+    int? remDurMins = (durationMinutes != null && durationMinutes > 0) ? durationMinutes : state.liveRouteDurationMinutes;
+
+    if (currentDriverPos != null &&
+        (currentDriverPos.latitude != 0.0 || currentDriverPos.longitude != 0.0)) {
+      final snap = PolylineRouteTracker.evaluate(_lockedRoutePoints, currentDriverPos);
+      if (snap != null && snap.offRouteMeters <= PolylineRouteTracker.offRouteThresholdMeters) {
+        _lockedRouteSnapIndex = snap.segmentIndex;
+        displayPoints = snap.trimmedPoints;
+        if (snap.remainingDistanceKm > 0) {
+          remDistKm = double.parse(snap.remainingDistanceKm.toStringAsFixed(2));
+        }
+      }
+    }
+
+    if (mounted) {
+      state = state.copyWith(
+        polylinePoints: displayPoints,
+        liveRouteDistanceKm: remDistKm,
+        liveRouteDurationMinutes: remDurMins,
+      );
+    }
+  }
 
   RideNotifier(this._rideRepository, this._socketService, this._ref)
     : super(const RideState()) {
@@ -215,6 +283,38 @@ class RideNotifier extends StateNotifier<RideState> {
   }
 
   void _initSocketListeners() {
+    // 0. Canonical Locked Route Updates from Backend / Driver App (keeps both apps showing the EXACT same single polyline)
+    _routeSubscription = _socketService.routeUpdates.listen((data) {
+      final current = state.currentRide;
+      if (current == null) return;
+      final incomingRideId = data['rideId']?.toString() ?? data['id']?.toString() ?? '';
+      if (incomingRideId.isNotEmpty && incomingRideId != current.rideId) return;
+
+      final poly = data['polyline']?.toString() ?? '';
+      if (poly.isEmpty) return;
+
+      try {
+        final decodedRaw = PolylinePoints().decodePolyline(poly);
+        if (decodedRaw.length < 2) return;
+        final decoded = decodedRaw.map((p) => LatLng(p.latitude, p.longitude)).toList();
+        final distKm = (data['distanceKm'] as num?)?.toDouble();
+        final durMins = (data['durationMinutes'] as num?)?.toInt();
+        final liveLoc = state.liveDriverLocation;
+        final driverPos = (liveLoc != null && (liveLoc.lat != 0.0 || liveLoc.lng != 0.0))
+            ? LatLng(liveLoc.lat, liveLoc.lng)
+            : null;
+
+        _lockRoutePoints(
+          current.rideId,
+          current.status,
+          decoded,
+          distanceKm: distKm,
+          durationMinutes: durMins,
+          currentDriverPos: driverPos,
+        );
+      } catch (_) {}
+    });
+
     _locationSubscription = _socketService.locationUpdates.listen((data) {
       print('📍 [RideNotifier] Live driver location update: $data');
       final locationUpdate = DriverLocationUpdate.fromJson(data);
@@ -1112,9 +1212,26 @@ class RideNotifier extends StateNotifier<RideState> {
               polylinePoints: [],
             );
           } else {
+            // Sync canonical locked polyline from backend ONLY when phase changes, we have no locked route,
+            // or backend updated the locked route after a genuine driver reroute.
+            // Never overwrite smoothly trimmed polyline with the same untrimmed route on every 3s poll!
+            final hasSameLockedPhase = _lockedRouteRideId == ride.rideId &&
+                _lockedRouteStatus == ride.status &&
+                _lockedRoutePoints.length > 2;
+            if (ride.routePoints.length > 2) {
+              final incomingSig = _routeSignature(ride.routePoints);
+              if (!hasSameLockedPhase || incomingSig != _lockedRouteSignature) {
+                _lockedRouteRideId = ride.rideId;
+                _lockedRouteStatus = ride.status;
+                _lockedRoutePoints = List<LatLng>.unmodifiable(ride.routePoints);
+                _lockedRouteSignature = incomingSig;
+                _lockedRouteSnapIndex = 0;
+                _consecutiveOffRouteCount = 0;
+              }
+            }
             List<LatLng> points = state.polylinePoints;
-            if (ride.routePoints.isNotEmpty && ride.routePoints.length > 2) {
-              points = ride.routePoints;
+            if (points.length <= 2 && _lockedRoutePoints.length > 2) {
+              points = _lockedRoutePoints;
             }
 
             // Intelligently merge captain details so polling never overwrites a valid name or plate
@@ -1319,6 +1436,7 @@ class RideNotifier extends StateNotifier<RideState> {
     // 2. Emit socket cancel event & leave socket room
     _socketService.cancelRide(rideId, reason: finalReason);
     _socketService.leaveRide(rideId);
+    _resetLockedRoute();
 
     // Invalidate cached ride history
     _invalidateRideHistory();
@@ -1357,61 +1475,111 @@ class RideNotifier extends StateNotifier<RideState> {
     }
   }
 
-  /// Throttled live route refresh as driver moves toward pickup (accepted) or drop (inProgress)
+  /// Keeps ONE locked polyline synced with the Driver App:
+  /// - While driver stays within 90m of the locked polyline: smoothly trims passed vertices locally (ZERO API calls, ZERO flicker!)
+  /// - Only triggers a fallback reroute if driver deviates >90m off-route (for 2 consecutive updates or >175m) and backend hasn't pushed ride:route_updated yet
   void _maybeRefreshLiveRoute(RideModel ride, LatLng driverPos) {
     if (ride.status != RideStatus.accepted &&
         ride.status != RideStatus.inProgress) {
       return;
     }
-    final now = DateTime.now();
-    final statusChanged = _lastLiveRouteStatus != ride.status;
-    final movedEnough = _lastLiveRouteOrigin == null ||
-        (_lastLiveRouteOrigin!.latitude - driverPos.latitude).abs() > 0.0008 ||
-        (_lastLiveRouteOrigin!.longitude - driverPos.longitude).abs() > 0.0008;
-    final enoughTimeElapsed = _lastLiveRouteFetchAt == null ||
-        now.difference(_lastLiveRouteFetchAt!).inSeconds >= 12;
-    final hasNoRoute = state.polylinePoints.length <= 2;
 
-    if (statusChanged || hasNoRoute || (movedEnough && enoughTimeElapsed)) {
-      _lastLiveRouteFetchAt = now;
-      _lastLiveRouteOrigin = driverPos;
-      _lastLiveRouteStatus = ride.status;
+    final hasLockedForPhase = _lockedRouteRideId == ride.rideId &&
+        _lockedRouteStatus == ride.status &&
+        _lockedRoutePoints.length > 2;
+
+    if (!hasLockedForPhase) {
+      if (ride.routePoints.length > 2 && ride.status == RideStatus.inProgress) {
+        _lockRoutePoints(
+          ride.rideId,
+          ride.status,
+          ride.routePoints,
+          currentDriverPos: driverPos,
+        );
+        return;
+      }
+      if (!_isFetchingRoute) {
+        fetchRouteForActiveRide(ride, driverPos: driverPos);
+      }
+      return;
+    }
+
+    final snap = PolylineRouteTracker.evaluate(
+      _lockedRoutePoints,
+      driverPos,
+      minSegmentIndex: _lockedRouteSnapIndex,
+    );
+    if (snap == null) return;
+
+    if (snap.offRouteMeters <= PolylineRouteTracker.offRouteThresholdMeters) {
+      // Driver is ON the locked route: trim passed vertices smoothly with zero flicker & zero route jumps!
+      _consecutiveOffRouteCount = 0;
+      _lockedRouteSnapIndex = snap.segmentIndex;
+
+      final double remKm = double.parse(snap.remainingDistanceKm.toStringAsFixed(2));
+      final rawSpeedMs = state.liveDriverLocation?.speed ?? 0.0;
+      final speedKmh = rawSpeedMs > 0 ? rawSpeedMs * 3.6 : 0.0;
+      final effSpeedKmh = speedKmh >= 15.0 ? speedKmh.clamp(20.0, 45.0) : 26.0;
+      final int remMins = remKm > 0 ? ((remKm / effSpeedKmh) * 60).round().clamp(1, 300) : 1;
+
+      if (mounted) {
+        state = state.copyWith(
+          polylinePoints: snap.trimmedPoints,
+          liveRouteDistanceKm: remKm,
+          liveRouteDurationMinutes: remMins,
+        );
+      }
+      return;
+    }
+
+    // Driver deviated off the locked route (>90m): fallback reroute only after confirmation + cooldown
+    _consecutiveOffRouteCount++;
+    final now = DateTime.now();
+    final cooldownPassed = _lastRerouteAt == null ||
+        now.difference(_lastRerouteAt!).inSeconds >= PolylineRouteTracker.rerouteCooldownSeconds;
+    final shouldReroute = !_isFetchingRoute &&
+        cooldownPassed &&
+        (_consecutiveOffRouteCount >= PolylineRouteTracker.consecutiveOffRouteRequired ||
+            snap.offRouteMeters >= PolylineRouteTracker.immediateRerouteMeters);
+
+    if (shouldReroute) {
+      _lastRerouteAt = now;
+      _consecutiveOffRouteCount = 0;
       fetchRouteForActiveRide(ride, driverPos: driverPos);
     }
   }
 
-  /// Fetches actual road driving route for an active ride:
-  /// - accepted + live driverPos -> Captain's live location to Pickup
-  /// - inProgress + live driverPos -> Captain's live location to Drop
-  /// - fallback -> Pickup to Drop
+  /// Fetches actual road driving route for an active ride (called ONCE per phase or on true off-route deviation)
   Future<void> fetchRouteForActiveRide(RideModel ride, {LatLng? driverPos}) async {
-    double originLat = ride.pickupLat;
-    double originLng = ride.pickupLng;
-    double destLat = ride.dropLat;
-    double destLng = ride.dropLng;
-
-    if (driverPos != null &&
-        driverPos.latitude != 0.0 &&
-        driverPos.longitude != 0.0) {
-      if (ride.status == RideStatus.accepted &&
-          ride.pickupLat != 0.0 &&
-          ride.pickupLng != 0.0) {
-        originLat = driverPos.latitude;
-        originLng = driverPos.longitude;
-        destLat = ride.pickupLat;
-        destLng = ride.pickupLng;
-      } else if (ride.status == RideStatus.inProgress &&
-          ride.dropLat != 0.0 &&
-          ride.dropLng != 0.0) {
-        originLat = driverPos.latitude;
-        originLng = driverPos.longitude;
-        destLat = ride.dropLat;
-        destLng = ride.dropLng;
-      }
-    }
-
-    if (originLat == 0.0 || destLat == 0.0) return;
+    if (_isFetchingRoute) return;
+    _isFetchingRoute = true;
     try {
+      double originLat = ride.pickupLat;
+      double originLng = ride.pickupLng;
+      double destLat = ride.dropLat;
+      double destLng = ride.dropLng;
+
+      if (driverPos != null &&
+          driverPos.latitude != 0.0 &&
+          driverPos.longitude != 0.0) {
+        if (ride.status == RideStatus.accepted &&
+            ride.pickupLat != 0.0 &&
+            ride.pickupLng != 0.0) {
+          originLat = driverPos.latitude;
+          originLng = driverPos.longitude;
+          destLat = ride.pickupLat;
+          destLng = ride.pickupLng;
+        } else if (ride.status == RideStatus.inProgress &&
+            ride.dropLat != 0.0 &&
+            ride.dropLng != 0.0) {
+          originLat = driverPos.latitude;
+          originLng = driverPos.longitude;
+          destLat = ride.dropLat;
+          destLng = ride.dropLng;
+        }
+      }
+
+      if (originLat == 0.0 || destLat == 0.0) return;
       final routeRequest = RouteRequest(
         origin: RoutePoint(lat: originLat, lng: originLng),
         destination: RoutePoint(lat: destLat, lng: destLng),
@@ -1420,24 +1588,26 @@ class RideNotifier extends StateNotifier<RideState> {
       if (routeResponse.isSuccess && routeResponse.data != null) {
         final routeData = routeResponse.data!;
         final polylineStr = routeData.polyline;
-        List<LatLng>? decoded;
         if (polylineStr.isNotEmpty) {
           final polylinePointsPlugin = PolylinePoints();
           final result = polylinePointsPlugin.decodePolyline(polylineStr);
-          if (result.length > 2) {
-            decoded = result.map((p) => LatLng(p.latitude, p.longitude)).toList();
+          if (result.length >= 2) {
+            final decoded = result.map((p) => LatLng(p.latitude, p.longitude)).toList();
+            _lockRoutePoints(
+              ride.rideId,
+              ride.status,
+              decoded,
+              distanceKm: routeData.distanceKm,
+              durationMinutes: routeData.durationMinutes,
+              currentDriverPos: driverPos,
+            );
           }
-        }
-        if (mounted) {
-          state = state.copyWith(
-            polylinePoints: decoded ?? state.polylinePoints,
-            liveRouteDistanceKm: routeData.distanceKm > 0 ? routeData.distanceKm : state.liveRouteDistanceKm,
-            liveRouteDurationMinutes: routeData.durationMinutes > 0 ? routeData.durationMinutes : state.liveRouteDurationMinutes,
-          );
         }
       }
     } catch (e) {
       print('⚠️ [RideProvider] Failed to fetch active ride route: $e');
+    } finally {
+      _isFetchingRoute = false;
     }
   }
 
@@ -1515,15 +1685,18 @@ class RideNotifier extends StateNotifier<RideState> {
   void dispose() {
     _locationSubscription?.cancel();
     _statusSubscription?.cancel();
+    _routeSubscription?.cancel();
     stopActiveRidePolling();
     super.dispose();
   }
 
   void clearCompletedRide() {
+    _resetLockedRoute();
     state = state.copyWith(clearCompletedRide: true);
   }
 
   void resetRide() {
+    _resetLockedRoute();
     state = const RideState();
   }
 

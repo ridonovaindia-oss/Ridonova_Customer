@@ -20,6 +20,7 @@ class SocketService {
 
   final _locationUpdateController = StreamController<Map<String, dynamic>>.broadcast();
   final _rideStatusController = StreamController<Map<String, dynamic>>.broadcast();
+  final _routeUpdateController = StreamController<Map<String, dynamic>>.broadcast();
   final _lostItemUpdateController = StreamController<Map<String, dynamic>>.broadcast();
   final _chatMessageController = StreamController<Map<String, dynamic>>.broadcast();
   final _chatTypingController = StreamController<Map<String, dynamic>>.broadcast();
@@ -29,6 +30,7 @@ class SocketService {
 
   Stream<Map<String, dynamic>> get locationUpdates => _locationUpdateController.stream;
   Stream<Map<String, dynamic>> get rideStatusUpdates => _rideStatusController.stream;
+  Stream<Map<String, dynamic>> get routeUpdates => _routeUpdateController.stream;
   Stream<Map<String, dynamic>> get lostItemUpdates => _lostItemUpdateController.stream;
   Stream<Map<String, dynamic>> get chatMessageUpdates => _chatMessageController.stream;
   Stream<Map<String, dynamic>> get chatTypingUpdates => _chatTypingController.stream;
@@ -134,6 +136,17 @@ class SocketService {
       _socket!.on('ride_completed', handleStatusEvent);
       _socket!.on('ride:updated', handleStatusEvent);
       _socket!.on('ride_updated', handleStatusEvent);
+
+      // 2b. Canonical Locked Route Updates from Backend / Driver reroute
+      void handleRouteUpdate(dynamic data) {
+        if (data is Map<String, dynamic>) {
+          _routeUpdateController.add(data);
+        } else if (data is Map) {
+          _routeUpdateController.add(Map<String, dynamic>.from(data));
+        }
+      }
+      _socket!.on('ride:route_updated', handleRouteUpdate);
+      _socket!.on('ride_route_updated', handleRouteUpdate);
 
       // 3. Lost Item Real-Time Resolution Updates (`lost_item:updated`)
       void handleLostItemEvent(dynamic data) {
@@ -269,6 +282,7 @@ class SocketService {
     disconnect();
     _locationUpdateController.close();
     _rideStatusController.close();
+    _routeUpdateController.close();
     _lostItemUpdateController.close();
     _chatMessageController.close();
     _chatTypingController.close();
