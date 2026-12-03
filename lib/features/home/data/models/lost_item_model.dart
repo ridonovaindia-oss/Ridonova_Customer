@@ -237,6 +237,7 @@ class LostItemModel {
 
   bool get isReported => status == LostItemStatus.reported;
   bool get isDriverFound => status == LostItemStatus.driverFound || driverFound == true;
+  bool get isHandoverPending => status == LostItemStatus.driverFound;
   bool get isDriverNotFound => status == LostItemStatus.driverNotFound;
   bool get isReturned => status == LostItemStatus.returned;
   bool get isClosed => status == LostItemStatus.closed;

@@ -481,7 +481,88 @@ class _LostItemsScreenState extends ConsumerState<LostItemsScreen> {
                 ],
 
                 // 6. Action Buttons based on status
-                if (item.isDriverFound) ...[
+                if (item.isReturned || item.isClosed) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                    decoration: BoxDecoration(
+                      color: Colors.teal.shade50,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: Colors.teal.shade200),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.verified_rounded, size: 17, color: Colors.teal.shade700),
+                        const Gap(6),
+                        Flexible(
+                          child: Text(
+                            'Item Returned • Handover Closed',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.teal.shade800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Gap(8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: SizedBox(
+                          height: 42,
+                          child: ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              disabledBackgroundColor: Colors.grey.shade200,
+                              disabledForegroundColor: Colors.grey.shade500,
+                              elevation: 0,
+                              minimumSize: Size.zero,
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                            icon: const Icon(Icons.call_rounded, size: 15),
+                            label: const Text(
+                              'Call Captain',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                            ),
+                            onPressed: null,
+                          ),
+                        ),
+                      ),
+                      const Gap(8),
+                      Expanded(
+                        child: SizedBox(
+                          height: 42,
+                          child: ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              disabledBackgroundColor: Colors.grey.shade200,
+                              disabledForegroundColor: Colors.grey.shade500,
+                              elevation: 0,
+                              minimumSize: Size.zero,
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                            icon: const Icon(Icons.verified_rounded, size: 15),
+                            label: const Text(
+                              'Item Received',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                            ),
+                            onPressed: null,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ] else if (item.isHandoverPending) ...[
                   if (hasCaptainPhone) ...[
                     SizedBox(
                       width: double.infinity,
@@ -562,35 +643,6 @@ class _LostItemsScreenState extends ConsumerState<LostItemsScreen> {
                     'Call your Captain to collect your item, then tap "Mark Item as Received" to close handover.',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
-                  ),
-                ] else if (item.isReturned) ...[
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-                    decoration: BoxDecoration(
-                      color: Colors.teal.shade50,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: Colors.teal.shade200),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(Icons.verified_rounded, size: 17, color: Colors.teal.shade700),
-                        const Gap(6),
-                        Flexible(
-                          child: Text(
-                            'Item Returned • Handover Closed',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.teal.shade800,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
                   ),
                 ] else if (item.isDriverNotFound) ...[
                   SizedBox(
