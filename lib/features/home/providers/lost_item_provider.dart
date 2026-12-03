@@ -113,6 +113,45 @@ class LostItemNotifier extends StateNotifier<LostItemState> {
     }
   }
 
+  /// Confirm receipt of a found lost item to close pending handover
+  Future<bool> confirmItemReturned({
+    required String lostItemId,
+    String? note,
+  }) async {
+    state = state.copyWith(isSubmitting: true, clearError: true, clearSuccess: true);
+    final response = await _repository.confirmItemReturned(
+      lostItemId: lostItemId,
+      note: note,
+    );
+
+    if (response.isSuccess) {
+      final nowIso = DateTime.now().toIso8601String();
+      final updatedList = state.items.map((item) {
+        if (item.id == lostItemId) {
+          return item.copyWith(
+            status: LostItemStatus.returned,
+            driverFound: true,
+            updatedAt: nowIso,
+          );
+        }
+        return item;
+      }).toList();
+
+      state = state.copyWith(
+        isSubmitting: false,
+        items: updatedList,
+        successMessage: response.message ?? 'Item marked as received! Handover closed.',
+      );
+      return true;
+    } else {
+      state = state.copyWith(
+        isSubmitting: false,
+        errorMessage: response.message ?? 'Could not confirm item return.',
+      );
+      return false;
+    }
+  }
+
   /// Real-time resolution socket updates from Captain (`lost_item:updated`)
   void handleSocketUpdate(Map<String, dynamic> data) {
     final itemId = data['id']?.toString() ?? data['lostItemId']?.toString() ?? '';

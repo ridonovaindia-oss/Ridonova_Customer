@@ -18,6 +18,11 @@ abstract class LostItemRepository {
   });
 
   Future<ApiResponse<List<LostItemModel>>> getLostItems();
+
+  Future<ApiResponse<LostItemModel>> confirmItemReturned({
+    required String lostItemId,
+    String? note,
+  });
 }
 
 class LostItemRepositoryImpl implements LostItemRepository {
@@ -81,6 +86,33 @@ class LostItemRepositoryImpl implements LostItemRepository {
             .whereType<Map<String, dynamic>>()
             .map((item) => LostItemModel.fromJson(item))
             .toList();
+      },
+    );
+  }
+
+  @override
+  Future<ApiResponse<LostItemModel>> confirmItemReturned({
+    required String lostItemId,
+    String? note,
+  }) async {
+    return await apiService.post<LostItemModel>(
+      ApiEndpoints.riderConfirmLostItemReturn(lostItemId),
+      data: {
+        if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
+      },
+      fromJson: (json) {
+        if (json is Map<String, dynamic>) {
+          if (json['data'] is Map<String, dynamic>) {
+            return LostItemModel.fromJson(json['data'] as Map<String, dynamic>);
+          }
+          return LostItemModel.fromJson(json);
+        }
+        return LostItemModel(
+          id: lostItemId,
+          rideId: '',
+          description: '',
+          status: LostItemStatus.returned,
+        );
       },
     );
   }

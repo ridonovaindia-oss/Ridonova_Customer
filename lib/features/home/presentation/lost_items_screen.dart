@@ -53,6 +53,69 @@ class _LostItemsScreenState extends ConsumerState<LostItemsScreen> {
     }
   }
 
+  Future<void> _confirmItemReceived(BuildContext context, LostItemModel item) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Row(
+          children: [
+            Icon(Icons.verified_rounded, color: Colors.teal, size: 22),
+            Gap(8),
+            Expanded(
+              child: Text(
+                'Confirm Item Received?',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          'Did ${_formatCaptainDisplay(item)} hand over your ${item.category.label}? Confirming will mark this report as Returned and close the handover.',
+          style: const TextStyle(fontSize: 13.5, color: AppColors.textSecondary, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Not Yet'),
+          ),
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.teal,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            icon: const Icon(Icons.check_rounded, size: 18),
+            label: const Text('Yes, Received'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !context.mounted) return;
+
+    final ok = await ref
+        .read(lostItemProvider.notifier)
+        .confirmItemReturned(lostItemId: item.id);
+
+    if (!context.mounted) return;
+    final state = ref.read(lostItemProvider);
+    if (ok) {
+      AppSnackBar.showSuccess(
+        context,
+        title: 'Handover Completed',
+        message: 'Your item has been marked as Returned.',
+      );
+    } else {
+      AppSnackBar.showError(
+        context,
+        title: 'Update Failed',
+        message: state.errorMessage ?? 'Could not confirm return. Please try again.',
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final lostItemState = ref.watch(lostItemProvider);
@@ -441,12 +504,7 @@ class _LostItemsScreenState extends ConsumerState<LostItemsScreen> {
                         onPressed: () => _callCaptain(context, item.driverPhone!),
                       ),
                     ),
-                    const Gap(6),
-                    const Text(
-                      'Call your Captain directly to coordinate handover of your item.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
-                    ),
+                    const Gap(8),
                   ] else ...[
                     SizedBox(
                       width: double.infinity,
@@ -474,7 +532,66 @@ class _LostItemsScreenState extends ConsumerState<LostItemsScreen> {
                         },
                       ),
                     ),
+                    const Gap(8),
                   ],
+                  SizedBox(
+                    width: double.infinity,
+                    height: 44,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: Size.zero,
+                        foregroundColor: Colors.teal.shade700,
+                        backgroundColor: Colors.teal.shade50.withValues(alpha: 0.6),
+                        side: BorderSide(color: Colors.teal.shade300),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      icon: const Icon(Icons.verified_rounded, size: 18),
+                      label: const Text(
+                        'Mark Item as Received',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
+                      onPressed: ref.watch(lostItemProvider).isSubmitting
+                          ? null
+                          : () => _confirmItemReceived(context, item),
+                    ),
+                  ),
+                  const Gap(6),
+                  const Text(
+                    'Call your Captain to collect your item, then tap "Mark Item as Received" to close handover.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                  ),
+                ] else if (item.isReturned) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                    decoration: BoxDecoration(
+                      color: Colors.teal.shade50,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: Colors.teal.shade200),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.verified_rounded, size: 17, color: Colors.teal.shade700),
+                        const Gap(6),
+                        Flexible(
+                          child: Text(
+                            'Item Returned • Handover Closed',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.teal.shade800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ] else if (item.isDriverNotFound) ...[
                   SizedBox(
                     width: double.infinity,

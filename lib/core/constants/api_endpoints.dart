@@ -140,6 +140,8 @@ class ApiEndpoints {
   static String riderReportLostItem(String rideId) =>
       '/api/rider/rides/$rideId/lost-item';
   static const String riderLostItems = '/api/rider/lost-items';
+  static String riderConfirmLostItemReturn(String lostItemId) =>
+      '/api/rider/lost-items/$lostItemId/confirm-return';
 
   // 13.5 In-Ride Live Chat Endpoints (Uber / Rapido Style)
   static String rideChat(String rideId) => '/api/rides/$rideId/chat';
