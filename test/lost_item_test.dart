@@ -111,6 +111,27 @@ class MockLostItemRepository implements LostItemRepository {
   Future<ApiResponse<List<LostItemModel>>> getLostItems() async {
     return ApiResponse.success(List.from(items), statusCode: 200);
   }
+
+  @override
+  Future<ApiResponse<LostItemModel>> confirmItemReturned({
+    required String lostItemId,
+    String? note,
+  }) async {
+    final idx = items.indexWhere((e) => e.id == lostItemId);
+    final updated = idx != -1
+        ? items[idx].copyWith(status: LostItemStatus.returned, driverFound: true)
+        : LostItemModel(
+            id: lostItemId,
+            rideId: '',
+            description: '',
+            status: LostItemStatus.returned,
+            driverFound: true,
+          );
+    if (idx != -1) {
+      items[idx] = updated;
+    }
+    return ApiResponse.success(updated, statusCode: 200, message: 'Item return confirmed!');
+  }
 }
 
 void main() {
@@ -563,6 +584,14 @@ void main() {
       expect(find.text('FOUND BY CAPTAIN'), findsOneWidget);
       expect(find.text('Captain Found Your Item!'), findsOneWidget);
       expect(find.textContaining('Call Captain (9876543210)'), findsOneWidget);
+      expect(find.text('Mark Item as Received'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('Contact Support Team'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
 
       expect(find.text('House keys on red keychain'), findsOneWidget);
       expect(find.text('Not Found'), findsAtLeastNWidgets(1));
