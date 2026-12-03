@@ -73,6 +73,19 @@ class _LostItemsScreenState extends ConsumerState<LostItemsScreen> {
           icon: const Icon(Icons.arrow_back, color: AppColors.textPrimary),
           onPressed: () => Navigator.pop(context),
         ),
+        actions: [
+          IconButton(
+            icon: isLoading
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary),
+                  )
+                : const Icon(Icons.refresh_rounded, color: AppColors.textPrimary),
+            tooltip: 'Refresh',
+            onPressed: isLoading ? null : () => ref.read(lostItemProvider.notifier).loadLostItems(),
+          ),
+        ],
       ),
       body: RefreshIndicator(
         onRefresh: () => ref.read(lostItemProvider.notifier).loadLostItems(),
@@ -127,20 +140,40 @@ class _LostItemsScreenState extends ConsumerState<LostItemsScreen> {
     );
   }
 
+  String _formatCaptainDisplay(LostItemModel item) {
+    final rawName = (item.driverName ?? '').trim();
+    final hasRealName = rawName.isNotEmpty && rawName.toLowerCase() != 'captain';
+    if (!hasRealName) return 'Your Captain';
+    return rawName.toLowerCase().startsWith('captain ') ? rawName : 'Captain $rawName';
+  }
+
+  String? _formatVehiclePlate(LostItemModel item) {
+    final raw = (item.vehiclePlate ?? '').trim();
+    if (raw.isEmpty || raw.toLowerCase() == 'vehicle' || raw.toLowerCase() == 'unknown') {
+      return null;
+    }
+    return raw.toUpperCase();
+  }
+
   Widget _buildLostItemCard(BuildContext context, LostItemModel item) {
     final status = item.status;
+    final captainLabel = _formatCaptainDisplay(item);
+    final vehiclePlate = _formatVehiclePlate(item);
+    final hasCaptainPhone = item.driverPhone != null && item.driverPhone!.trim().isNotEmpty;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(
+          color: item.isDriverFound ? const Color(0xFF86EFAC) : Colors.grey.shade200,
+          width: item.isDriverFound ? 1.4 : 1.0,
+        ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 10,
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 12,
             offset: const Offset(0, 4),
           ),
         ],
@@ -148,211 +181,329 @@ class _LostItemsScreenState extends ConsumerState<LostItemsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 1. Header: Category + Status Badge
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: AppColors.primary.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(item.category.emoji, style: const TextStyle(fontSize: 20)),
+          // 1. Header Banner: Category + Timestamp + Status Pill (overflow-safe)
+          Container(
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+            decoration: BoxDecoration(
+              color: status.backgroundColor.withValues(alpha: 0.55),
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(17)),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.04),
+                        blurRadius: 6,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
                   ),
-                  const Gap(10),
-                  Column(
+                  child: Text(item.category.emoji, style: const TextStyle(fontSize: 21)),
+                ),
+                const Gap(10),
+                Expanded(
+                  child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
                         item.category.label,
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppColors.textPrimary),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 15,
+                          color: AppColors.textPrimary,
+                        ),
                       ),
-                      if (item.reportedAt != null)
+                      if (item.reportedAt != null) ...[
+                        const Gap(2),
                         Text(
                           _formatDate(item.reportedAt),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
                         ),
+                      ],
                     ],
                   ),
-                ],
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: status.backgroundColor,
-                  borderRadius: BorderRadius.circular(8),
                 ),
-                child: Text(
-                  status.label.toUpperCase(),
-                  style: TextStyle(
-                    color: status.color,
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 0.3,
+                const Gap(8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: status.color.withValues(alpha: 0.35)),
                   ),
-                ),
-              ),
-            ],
-          ),
-          const Gap(12),
-
-          // 2. Description
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Colors.grey.shade50,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.grey.shade200),
-            ),
-            child: Text(
-              item.description,
-              style: const TextStyle(fontSize: 13, color: AppColors.textPrimary, height: 1.35),
-            ),
-          ),
-          const Gap(12),
-
-          // 3. Trip & Captain details
-          if (item.driverName != null && item.driverName!.isNotEmpty) ...[
-            Row(
-              children: [
-                const Icon(Icons.drive_eta_outlined, size: 16, color: AppColors.textSecondary),
-                const Gap(6),
-                Expanded(
                   child: Text(
-                    'Captain ${item.driverName} ${item.vehiclePlate != null ? "(${item.vehiclePlate})" : ""}',
+                    status.label.toUpperCase(),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+                    style: TextStyle(
+                      color: status.color,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.3,
+                    ),
                   ),
                 ),
               ],
             ),
-            const Gap(8),
-          ],
+          ),
 
-          if (item.pickupAddress != null || item.dropoffAddress != null) ...[
-            Row(
+          Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Icon(Icons.navigation_outlined, size: 14, color: AppColors.textSecondary),
-                const Gap(6),
-                Expanded(
-                  child: Text(
-                    '${item.pickupAddress ?? "Pickup"} ➔ ${item.dropoffAddress ?? "Destination"}',
-                    style: const TextStyle(fontSize: 11.5, color: AppColors.textSecondary),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                // 2. Description
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
                   ),
-                ),
-              ],
-            ),
-            const Gap(12),
-          ],
-
-          // 4. Progress Timeline
-          _buildTimeline(item),
-          const Gap(12),
-
-          // 5. Captain's Note Card (when Captain responds)
-          if (item.driverNote != null && item.driverNote!.isNotEmpty) ...[
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: item.isDriverFound ? const Color(0xFFDCFCE7) : Colors.red.shade50,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: item.isDriverFound ? const Color(0xFF86EFAC) : Colors.red.shade200,
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(
-                        item.isDriverFound ? Icons.check_circle : Icons.error_outline,
-                        size: 16,
-                        color: item.isDriverFound ? const Color(0xFF15803D) : Colors.red.shade700,
-                      ),
-                      const Gap(6),
-                      Text(
-                        item.isDriverFound ? 'Captain Found Your Item!' : 'Captain Update',
+                      const Text(
+                        'REPORTED ITEM DETAILS',
                         style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.bold,
-                          color: item.isDriverFound ? const Color(0xFF15803D) : Colors.red.shade900,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textSecondary,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                      const Gap(4),
+                      Text(
+                        item.description,
+                        style: const TextStyle(fontSize: 13.5, color: AppColors.textPrimary, height: 1.35),
+                      ),
+                    ],
+                  ),
+                ),
+                const Gap(12),
+
+                // 3. Trip & Captain details
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: AppColors.primary.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Icon(Icons.person_pin_rounded, size: 16, color: AppColors.primary),
+                    ),
+                    const Gap(8),
+                    Expanded(
+                      child: Text(
+                        captainLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+                      ),
+                    ),
+                    if (vehiclePlate != null) ...[
+                      const Gap(8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: const Color(0xFFCBD5E1)),
+                        ),
+                        child: Text(
+                          vehiclePlate,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textPrimary,
+                            letterSpacing: 0.3,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+
+                if (item.pickupAddress != null || item.dropoffAddress != null) ...[
+                  const Gap(10),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Padding(
+                        padding: EdgeInsets.only(top: 2),
+                        child: Icon(Icons.route_rounded, size: 15, color: AppColors.textSecondary),
+                      ),
+                      const Gap(8),
+                      Expanded(
+                        child: Text(
+                          '${item.pickupAddress ?? "Pickup"} → ${item.dropoffAddress ?? "Destination"}',
+                          style: const TextStyle(fontSize: 12, color: AppColors.textSecondary, height: 1.3),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
                     ],
                   ),
-                  const Gap(6),
-                  Text(
-                    item.driverNote!,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: item.isDriverFound ? const Color(0xFF166534) : Colors.red.shade800,
-                      height: 1.3,
+                ],
+                const Gap(12),
+
+                // 4. Progress Timeline
+                _buildTimeline(item),
+                const Gap(12),
+
+                // 5. Captain's Note Card (when Captain responds)
+                if (item.driverNote != null && item.driverNote!.isNotEmpty) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: item.isDriverFound ? const Color(0xFFECFDF5) : Colors.red.shade50,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: item.isDriverFound ? const Color(0xFF86EFAC) : Colors.red.shade200,
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              item.isDriverFound ? Icons.check_circle_rounded : Icons.error_outline_rounded,
+                              size: 16,
+                              color: item.isDriverFound ? const Color(0xFF15803D) : Colors.red.shade700,
+                            ),
+                            const Gap(6),
+                            Expanded(
+                              child: Text(
+                                item.isDriverFound ? 'Captain Found Your Item!' : 'Captain Update',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.bold,
+                                  color: item.isDriverFound ? const Color(0xFF15803D) : Colors.red.shade900,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const Gap(6),
+                        Text(
+                          item.driverNote!,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: item.isDriverFound ? const Color(0xFF166534) : Colors.red.shade800,
+                            height: 1.35,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Gap(12),
+                ],
+
+                // 6. Action Buttons based on status
+                if (item.isDriverFound) ...[
+                  if (hasCaptainPhone) ...[
+                    SizedBox(
+                      width: double.infinity,
+                      height: 46,
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF16A34A),
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          minimumSize: Size.zero,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        icon: const Icon(Icons.call_rounded, size: 18),
+                        label: Text(
+                          'Call Captain (${item.driverPhone})',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                        ),
+                        onPressed: () => _callCaptain(context, item.driverPhone!),
+                      ),
+                    ),
+                    const Gap(6),
+                    const Text(
+                      'Call your Captain directly to coordinate handover of your item.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                    ),
+                  ] else ...[
+                    SizedBox(
+                      width: double.infinity,
+                      height: 46,
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: Size.zero,
+                          side: const BorderSide(color: Color(0xFF16A34A)),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        icon: const Icon(Icons.support_agent_rounded, size: 18, color: Color(0xFF16A34A)),
+                        label: const Text(
+                          'Contact Support to Coordinate Return',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: Color(0xFF16A34A), fontWeight: FontWeight.bold, fontSize: 13),
+                        ),
+                        onPressed: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => CreateTicketScreen(rideId: item.rideId),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ] else if (item.isDriverNotFound) ...[
+                  SizedBox(
+                    width: double.infinity,
+                    height: 44,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: Size.zero,
+                        side: const BorderSide(color: AppColors.primary),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      icon: const Icon(Icons.support_agent, size: 18, color: AppColors.primary),
+                      label: const Text(
+                        'Contact Support Team',
+                        style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => CreateTicketScreen(rideId: item.rideId),
+                          ),
+                        );
+                      },
                     ),
                   ),
                 ],
-              ),
+              ],
             ),
-            const Gap(12),
-          ],
-
-          // 6. Action Buttons based on status
-          if (item.isDriverFound) ...[
-            SizedBox(
-              width: double.infinity,
-              height: 44,
-              child: ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF16A34A),
-                  foregroundColor: Colors.white,
-                  minimumSize: Size.zero,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                ),
-                icon: const Icon(Icons.call, size: 16),
-                label: Text(
-                  item.driverPhone != null && item.driverPhone!.isNotEmpty
-                      ? 'Call Captain (${item.driverPhone})'
-                      : 'Call Captain to Coordinate Return',
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                ),
-                onPressed: (item.driverPhone != null && item.driverPhone!.isNotEmpty)
-                    ? () => _callCaptain(context, item.driverPhone!)
-                    : null,
-              ),
-            ),
-          ] else if (item.isDriverNotFound) ...[
-            SizedBox(
-              width: double.infinity,
-              height: 44,
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  minimumSize: Size.zero,
-                  side: const BorderSide(color: AppColors.primary),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                ),
-                icon: const Icon(Icons.support_agent, size: 18, color: AppColors.primary),
-                label: const Text(
-                  'Contact Support Team',
-                  style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.bold, fontSize: 13),
-                ),
-                onPressed: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => CreateTicketScreen(rideId: item.rideId),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ],
+          ),
         ],
       ),
     );
