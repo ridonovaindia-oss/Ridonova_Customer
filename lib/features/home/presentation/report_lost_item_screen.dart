@@ -113,22 +113,27 @@ class _ReportLostItemScreenState extends ConsumerState<ReportLostItemScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: AppColors.primary.withValues(alpha: 0.1),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            'Ride #${widget.rideId}',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.primary,
+                        Flexible(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: AppColors.primary.withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              'Ride #${widget.rideId}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.primary,
+                              ),
                             ),
                           ),
                         ),
-                        if (widget.vehiclePlate != null && widget.vehiclePlate!.isNotEmpty)
+                        if (widget.vehiclePlate != null && widget.vehiclePlate!.isNotEmpty) ...[
+                          const Gap(8),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                             decoration: BoxDecoration(
@@ -138,6 +143,8 @@ class _ReportLostItemScreenState extends ConsumerState<ReportLostItemScreen> {
                             ),
                             child: Text(
                               widget.vehiclePlate!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.bold,
@@ -145,6 +152,7 @@ class _ReportLostItemScreenState extends ConsumerState<ReportLostItemScreen> {
                               ),
                             ),
                           ),
+                        ],
                       ],
                     ),
                     if (widget.driverName != null && widget.driverName!.isNotEmpty) ...[
@@ -153,9 +161,13 @@ class _ReportLostItemScreenState extends ConsumerState<ReportLostItemScreen> {
                         children: [
                           const Icon(Icons.person_pin, size: 16, color: AppColors.textSecondary),
                           const Gap(6),
-                          Text(
-                            'Captain ${widget.driverName}',
-                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+                          Expanded(
+                            child: Text(
+                              'Captain ${widget.driverName}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+                            ),
                           ),
                         ],
                       ),

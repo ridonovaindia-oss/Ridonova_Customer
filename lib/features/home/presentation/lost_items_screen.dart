@@ -221,9 +221,13 @@ class _LostItemsScreenState extends ConsumerState<LostItemsScreen> {
               children: [
                 const Icon(Icons.drive_eta_outlined, size: 16, color: AppColors.textSecondary),
                 const Gap(6),
-                Text(
-                  'Captain ${item.driverName} ${item.vehiclePlate != null ? "(${item.vehiclePlate})" : ""}',
-                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+                Expanded(
+                  child: Text(
+                    'Captain ${item.driverName} ${item.vehiclePlate != null ? "(${item.vehiclePlate})" : ""}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+                  ),
                 ),
               ],
             ),
