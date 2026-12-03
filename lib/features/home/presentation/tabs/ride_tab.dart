@@ -2636,10 +2636,21 @@ class _RideTabState extends ConsumerState<RideTab> {
                       final valRes = await repo.validatePromoCode(
                         code: appliedCode,
                         fareAmount: rideState.estimatedFare,
+                        vehicleType: rideState.selectedRideType.name,
                       );
-                      final discount = valRes.isSuccess && valRes.data != null
-                          ? valRes.data!.discountApplied
-                          : 50.0;
+                      if (!valRes.isSuccess || valRes.data == null) {
+                        if (context.mounted) {
+                          AppSnackBar.showError(
+                            context,
+                            title: 'Promo Not Applicable',
+                            message: valRes.message?.isNotEmpty == true
+                                ? valRes.message!
+                                : 'Could not apply promo code $appliedCode.',
+                          );
+                        }
+                        return;
+                      }
+                      final discount = valRes.data!.discountApplied;
 
                       ref
                           .read(rideProvider.notifier)
@@ -2718,10 +2729,21 @@ class _RideTabState extends ConsumerState<RideTab> {
                       final valRes = await repo.validatePromoCode(
                         code: appliedCode,
                         fareAmount: rideState.estimatedFare,
+                        vehicleType: rideState.selectedRideType.name,
                       );
-                      final discount = valRes.isSuccess && valRes.data != null
-                          ? valRes.data!.discountApplied
-                          : 50.0;
+                      if (!valRes.isSuccess || valRes.data == null) {
+                        if (context.mounted) {
+                          AppSnackBar.showError(
+                            context,
+                            title: 'Promo Not Applicable',
+                            message: valRes.message?.isNotEmpty == true
+                                ? valRes.message!
+                                : 'Could not apply promo code $appliedCode.',
+                          );
+                        }
+                        return;
+                      }
+                      final discount = valRes.data!.discountApplied;
 
                       ref
                           .read(rideProvider.notifier)

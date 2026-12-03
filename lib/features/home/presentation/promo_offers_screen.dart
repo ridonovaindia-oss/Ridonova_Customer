@@ -56,7 +56,11 @@ class _PromoOffersScreenState extends ConsumerState<PromoOffersScreen> {
     setState(() => _isValidating = true);
     final repo = ref.read(rideRepositoryProvider);
 
-    final res = await repo.validatePromoCode(code: cleanCode, fareAmount: widget.currentFare ?? 150.0);
+    final res = await repo.validatePromoCode(
+      code: cleanCode,
+      fareAmount: widget.currentFare ?? 150.0,
+      vehicleType: widget.vehicleType,
+    );
 
     if (!mounted) return;
     setState(() => _isValidating = false);

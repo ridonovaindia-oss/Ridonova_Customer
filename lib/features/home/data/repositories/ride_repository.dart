@@ -88,7 +88,7 @@ abstract class RideRepository {
 
   // Promos & Offers APIs
   Future<ApiResponse<PromoCatalogResponse>> getPromosCatalog({double? fare, String? vehicleType});
-  Future<ApiResponse<PromoValidateResponse>> validatePromoCode({required String code, required double fareAmount});
+  Future<ApiResponse<PromoValidateResponse>> validatePromoCode({required String code, required double fareAmount, String? vehicleType});
 
   // Notifications APIs
   Future<ApiResponse<NotificationListResponse>> getNotifications({String? category, int page = 1, int limit = 20});
@@ -711,10 +711,14 @@ class RideRepositoryImpl implements RideRepository {
   }
 
   @override
-  Future<ApiResponse<PromoValidateResponse>> validatePromoCode({required String code, required double fareAmount}) async {
+  Future<ApiResponse<PromoValidateResponse>> validatePromoCode({required String code, required double fareAmount, String? vehicleType}) async {
     return await apiService.post<PromoValidateResponse>(
       ApiEndpoints.riderPromosValidate,
-      data: {'code': code, 'fareAmount': fareAmount},
+      data: {
+        'code': code,
+        'fareAmount': fareAmount,
+        if (vehicleType != null && vehicleType.trim().isNotEmpty) 'vehicleType': vehicleType.trim(),
+      },
       fromJson: (json) {
         return PromoValidateResponse.fromJson(json is Map<String, dynamic> ? json : {});
       },
