@@ -182,53 +182,56 @@ class _TicketDetailScreenState extends ConsumerState<TicketDetailScreen> {
           ),
         ),
 
-        // Bottom Reply Bar
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 4, offset: Offset(0, -2))],
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _replyController,
-                  decoration: const InputDecoration(
-                    hintText: 'Type your reply...',
-                    hintStyle: TextStyle(fontSize: 14, color: AppColors.textSecondary),
-                    border: InputBorder.none,
-                    contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        // Bottom Reply Bar (SafeArea prevents overlap with Android system nav bar)
+        SafeArea(
+          top: false,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 4, offset: Offset(0, -2))],
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _replyController,
+                    decoration: const InputDecoration(
+                      hintText: 'Type your reply...',
+                      hintStyle: TextStyle(fontSize: 14, color: AppColors.textSecondary),
+                      border: InputBorder.none,
+                      contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    ),
                   ),
                 ),
-              ),
-              IconButton(
-                icon: _isSending
-                    ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.send_rounded, color: AppColors.primary),
-                onPressed: _isSending
-                    ? null
-                    : () async {
-                        final text = _replyController.text.trim();
-                        if (text.isEmpty) return;
+                IconButton(
+                  icon: _isSending
+                      ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.send_rounded, color: AppColors.primary),
+                  onPressed: _isSending
+                      ? null
+                      : () async {
+                          final text = _replyController.text.trim();
+                          if (text.isEmpty) return;
 
-                        setState(() => _isSending = true);
-                        final repo = ref.read(rideRepositoryProvider);
+                          setState(() => _isSending = true);
+                          final repo = ref.read(rideRepositoryProvider);
 
-                        final response = await repo.replySupportTicket(ticket.id, text);
+                          final response = await repo.replySupportTicket(ticket.id, text);
 
-                        if (context.mounted) {
-                          setState(() => _isSending = false);
-                          if (response.isSuccess) {
-                            _replyController.clear();
-                            ref.invalidate(ticketDetailProvider(widget.ticketId));
-                          } else {
-                            AppSnackBar.showError(context, title: 'Reply Failed', message: response.message ?? 'Could not send reply.');
+                          if (context.mounted) {
+                            setState(() => _isSending = false);
+                            if (response.isSuccess) {
+                              _replyController.clear();
+                              ref.invalidate(ticketDetailProvider(widget.ticketId));
+                            } else {
+                              AppSnackBar.showError(context, title: 'Reply Failed', message: response.message ?? 'Could not send reply.');
+                            }
                           }
-                        }
-                      },
-              ),
-            ],
+                        },
+                ),
+              ],
+            ),
           ),
         ),
       ],

@@ -41,18 +41,60 @@ class FavoriteDriverModel {
     final driverIdVal = json['driverId']?.toString() ?? json['driver_id']?.toString() ?? json['id']?.toString() ?? '';
     final idVal = json['id']?.toString() ?? json['favoriteId']?.toString() ?? driverIdVal;
 
+    double parseRating(dynamic raw) {
+      if (raw is num) return raw.toDouble();
+      if (raw is String) {
+        final parsed = double.tryParse(raw.trim());
+        if (parsed != null) return parsed;
+      }
+      return 5.0;
+    }
+
+    int parseInt(dynamic raw) {
+      if (raw is num) return raw.toInt();
+      if (raw is String) return int.tryParse(raw.trim()) ?? 0;
+      return 0;
+    }
+
+    final rawPhoto = (json['profilePhotoUrl'] ??
+            json['profile_photo_url'] ??
+            json['profilePhoto'] ??
+            json['photo'] ??
+            json['avatar'])
+        ?.toString()
+        .trim();
+
+    final rawVehicleType = (json['vehicleType'] ??
+            json['vehicle_type'] ??
+            json['vehicleCategory'] ??
+            '')
+        .toString()
+        .replaceAll(RegExp(r'\s*\(App Legacy\)\s*', caseSensitive: false), '')
+        .trim();
+
+    final rawVehicleModel = (json['vehicleModel'] ?? json['vehicle_model'] ?? '').toString().trim();
+    final rawVehicleNumber = (json['vehicleNumber'] ??
+            json['vehicle_number'] ??
+            json['registrationNumber'] ??
+            json['registration_number'] ??
+            '')
+        .toString()
+        .trim();
+
+    final ratingVal = parseRating(json['rating'] ?? json['averageRating'] ?? json['average_rating']);
+
     return FavoriteDriverModel(
       id: idVal,
       favoriteId: json['favoriteId']?.toString() ?? idVal,
       driverId: driverIdVal,
-      fullName: json['fullName']?.toString() ?? json['name']?.toString() ?? 'Captain',
+      fullName: (json['fullName'] ?? json['full_name'] ?? json['name'] ?? 'Captain').toString(),
       phone: json['phone']?.toString() ?? '',
-      profilePhotoUrl: json['profilePhotoUrl']?.toString() ?? json['photo']?.toString(),
-      rating: (json['rating'] as num?)?.toDouble() ?? 4.9,
-      totalRides: (json['totalRides'] ?? json['ridesCount'] as num?)?.toInt() ?? 0,
-      vehicleType: json['vehicleType']?.toString() ?? json['vehicle_type']?.toString() ?? 'Sedan',
-      vehicleModel: json['vehicleModel']?.toString() ?? json['vehicle_model']?.toString() ?? '',
-      vehicleNumber: json['vehicleNumber']?.toString() ?? json['vehicle_number']?.toString() ?? '',
+      profilePhotoUrl: (rawPhoto != null && rawPhoto.isNotEmpty) ? rawPhoto : null,
+      rating: ratingVal > 0 ? ratingVal : 5.0,
+      totalRides: parseInt(json['totalRides'] ?? json['total_rides'] ?? json['ridesCount']),
+      vehicleType: rawVehicleType,
+      vehicleModel: rawVehicleModel,
+      vehicleNumber: rawVehicleNumber,
       isOnline: json['isOnline'] == true || json['status'] == 'online',
       isAvailable: json['isAvailable'] == true || json['canRequestDirectly'] == true,
       status: json['status']?.toString() ?? 'offline',

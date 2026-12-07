@@ -120,10 +120,11 @@ class InvoiceGstDetails {
         ? parseAmt(json['totalGst'] ?? json['total'])
         : (cgstAmt + sgstAmt);
 
+    final defaultRate = totGst > 0 ? 2.5 : 0.0;
     return InvoiceGstDetails(
-      cgstRate: parseRate(json['cgstRate'], 2.5),
+      cgstRate: parseRate(json['cgstRate'], defaultRate),
       cgstAmount: cgstAmt,
-      sgstRate: parseRate(json['sgstRate'], 2.5),
+      sgstRate: parseRate(json['sgstRate'], defaultRate),
       sgstAmount: sgstAmt,
       totalGst: totGst,
     );
@@ -350,20 +351,37 @@ class RideInvoiceModel {
       (sum, item) => item.isDiscount ? sum - item.amount : sum + item.amount,
     );
 
+    // Resolve vehicle type early so Auto rides are strictly 0% GST exempt
+    final driverMapPre = root['driver'] is Map<String, dynamic>
+        ? root['driver'] as Map<String, dynamic>
+        : (root['captain'] is Map<String, dynamic>
+            ? root['captain'] as Map<String, dynamic>
+            : root);
+    final vehicleTypeRaw = (driverMapPre['vehicleType'] ??
+            driverMapPre['vehicle_type'] ??
+            root['vehicleType'] ??
+            root['vehicle_type'] ??
+            '')
+        .toString()
+        .toLowerCase();
+    final isAutoRide = vehicleTypeRaw.contains('auto') || vehicleTypeRaw.contains('rickshaw');
+
+    final rawFareFallback = (root['fare'] as num?)?.toDouble() ??
+        (root['grandTotal'] as num?)?.toDouble() ??
+        0.0;
     final subtotal = (root['subtotal'] as num?)?.toDouble() ??
         (calculatedLinesSubtotal > 0
             ? calculatedLinesSubtotal
-            : (((root['fare'] as num?)?.toDouble() ??
-                    (root['grandTotal'] as num?)?.toDouble() ??
-                    0.0) /
-                1.05));
+            : (isAutoRide ? rawFareFallback : (rawFareFallback / 1.05)));
 
-    // GST Breakdown
+    // GST Breakdown (0% exempt for Auto rides)
     final gstMap = root['gst'] is Map<String, dynamic>
         ? root['gst'] as Map<String, dynamic>
         : (root.containsKey('cgstAmount') || root.containsKey('totalGst') ? root : <String, dynamic>{});
-    InvoiceGstDetails gst = InvoiceGstDetails.fromJson(gstMap);
-    if (gst.totalGst == 0 && subtotal > 0 && root['gst'] == null && !root.containsKey('totalGst')) {
+    InvoiceGstDetails gst = isAutoRide
+        ? const InvoiceGstDetails(cgstRate: 0.0, cgstAmount: 0.0, sgstRate: 0.0, sgstAmount: 0.0, totalGst: 0.0)
+        : InvoiceGstDetails.fromJson(gstMap);
+    if (!isAutoRide && gst.totalGst == 0 && subtotal > 0 && root['gst'] == null && !root.containsKey('totalGst')) {
       final gstVal = subtotal * 0.05;
       gst = InvoiceGstDetails(
         cgstRate: 2.5,

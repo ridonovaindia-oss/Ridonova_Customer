@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gap/gap.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/utils/app_image_utils.dart';
 import '../../../core/utils/app_snackbar.dart';
 import '../data/models/favorite_driver_model.dart';
 import '../data/repositories/ride_repository.dart';
@@ -205,10 +206,29 @@ class _FavoriteDriversScreenState extends ConsumerState<FavoriteDriversScreen> {
     );
   }
 
+  IconData _vehicleTypeIcon(String vehicleType) {
+    final lower = vehicleType.toLowerCase();
+    if (lower.contains('bike') || lower.contains('moto') || lower.contains('scooter')) {
+      return Icons.two_wheeler_rounded;
+    }
+    if (lower.contains('auto') || lower.contains('rickshaw')) {
+      return Icons.electric_rickshaw_rounded;
+    }
+    return Icons.directions_car_rounded;
+  }
+
   Widget _buildDriverCard(BuildContext context, FavoriteDriverModel driver) {
     final statusColor = driver.isAvailable
         ? Colors.green
         : (driver.isOnline ? Colors.amber.shade800 : Colors.grey);
+
+    final avatarImage = AppImageUtils.getImageProvider(driver.profilePhotoUrl);
+    final vehicleTypeLabel = driver.vehicleType.trim().isNotEmpty ? driver.vehicleType.trim() : 'Captain Vehicle';
+    final vehicleDetailParts = <String>[
+      if (driver.vehicleModel.trim().isNotEmpty) driver.vehicleModel.trim(),
+      if (driver.vehicleNumber.trim().isNotEmpty) driver.vehicleNumber.trim(),
+    ];
+    final vehicleDetailsText = vehicleDetailParts.join(' • ');
 
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
@@ -225,14 +245,14 @@ class _FavoriteDriversScreenState extends ConsumerState<FavoriteDriversScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               CircleAvatar(
-                radius: 26,
-                backgroundColor: AppColors.primary.withValues(alpha: 0.1),
-                backgroundImage: (driver.profilePhotoUrl != null && driver.profilePhotoUrl!.isNotEmpty)
-                    ? NetworkImage(driver.profilePhotoUrl!)
-                    : null,
-                child: (driver.profilePhotoUrl == null || driver.profilePhotoUrl!.isEmpty)
+                radius: 28,
+                backgroundColor: AppColors.primary.withValues(alpha: 0.12),
+                backgroundImage: avatarImage,
+                onBackgroundImageError: avatarImage != null ? (_, _) {} : null,
+                child: avatarImage == null
                     ? Text(
                         driver.fullName.isNotEmpty ? driver.fullName[0].toUpperCase() : 'C',
                         style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: AppColors.primary),
@@ -254,6 +274,7 @@ class _FavoriteDriversScreenState extends ConsumerState<FavoriteDriversScreen> {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
+                        const Gap(8),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
@@ -274,28 +295,61 @@ class _FavoriteDriversScreenState extends ConsumerState<FavoriteDriversScreen> {
                         ),
                       ],
                     ),
-                    const Gap(4),
-                    Row(
+                    const Gap(6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        const Icon(Icons.star, color: Colors.amber, size: 16),
-                        const Gap(4),
-                        Text(
-                          '${driver.rating} (${driver.totalRides} rides)',
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.amber.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.star_rounded, color: Colors.amber, size: 15),
+                              const Gap(3),
+                              Text(
+                                driver.rating.toStringAsFixed(1),
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.textPrimary),
+                              ),
+                            ],
+                          ),
                         ),
-                        if (driver.phone.isNotEmpty) ...[
-                          const Gap(10),
-                          Text('• ${driver.phone}', style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-                        ],
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: AppColors.secondary.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(_vehicleTypeIcon(vehicleTypeLabel), size: 13, color: AppColors.secondary),
+                              const Gap(4),
+                              Text(
+                                vehicleTypeLabel,
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.secondary),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (driver.phone.isNotEmpty)
+                          Text(driver.phone, style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
                       ],
                     ),
-                    const Gap(2),
-                    Text(
-                      '${driver.vehicleType} • ${driver.vehicleModel} (${driver.vehicleNumber})',
-                      style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                    if (vehicleDetailsText.isNotEmpty) ...[
+                      const Gap(4),
+                      Text(
+                        vehicleDetailsText,
+                        style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -310,6 +364,8 @@ class _FavoriteDriversScreenState extends ConsumerState<FavoriteDriversScreen> {
             children: [
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 38),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 ),
@@ -333,6 +389,7 @@ class _FavoriteDriversScreenState extends ConsumerState<FavoriteDriversScreen> {
                 },
               ),
               Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   IconButton(
                     icon: const Icon(Icons.delete_outline, color: AppColors.error),
@@ -346,7 +403,10 @@ class _FavoriteDriversScreenState extends ConsumerState<FavoriteDriversScreen> {
                           actions: [
                             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
                             ElevatedButton(
-                              style: ElevatedButton.styleFrom(backgroundColor: AppColors.error),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppColors.error,
+                                minimumSize: const Size(0, 40),
+                              ),
                               onPressed: () => Navigator.pop(ctx, true),
                               child: const Text('Remove', style: TextStyle(color: Colors.white)),
                             ),
@@ -372,10 +432,12 @@ class _FavoriteDriversScreenState extends ConsumerState<FavoriteDriversScreen> {
                   ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: driver.isAvailable ? AppColors.primary : Colors.grey.shade400,
+                      minimumSize: const Size(0, 38),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                     ),
-                    icon: const Icon(Icons.directions_car, size: 16, color: Colors.white),
+                    icon: Icon(_vehicleTypeIcon(vehicleTypeLabel), size: 16, color: Colors.white),
                     label: Text(
                       driver.isAvailable ? 'Book Ride' : 'Unavailable',
                       style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white),

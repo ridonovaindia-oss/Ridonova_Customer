@@ -427,22 +427,31 @@ class _InvoiceDetailsView extends StatelessWidget {
               ),
               const Gap(8),
 
-              // Taxes
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text('CGST (${invoice.gst.cgstRate}%)', style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-                  Text('₹${invoice.gst.cgstAmount.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-                ],
-              ),
-              const Gap(4),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text('SGST (${invoice.gst.sgstRate}%)', style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-                  Text('₹${invoice.gst.sgstAmount.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-                ],
-              ),
+              // Taxes (0% Exempt for Auto rides)
+              if (invoice.gst.totalGst > 0) ...[
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('CGST (${invoice.gst.cgstRate}%)', style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                    Text('₹${invoice.gst.cgstAmount.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                  ],
+                ),
+                const Gap(4),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('SGST (${invoice.gst.sgstRate}%)', style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                    Text('₹${invoice.gst.sgstAmount.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                  ],
+                ),
+              ] else
+                const Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('GST (0% — Exempt)', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                    Text('₹0.00', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                  ],
+                ),
 
               if (invoice.tip > 0) ...[
                 const Gap(8),

@@ -465,7 +465,7 @@ class _ProfileDetailsScreenState extends ConsumerState<ProfileDetailsScreen> {
                       child: authState.isLoading
                           ? const SizedBox(height: 22, width: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
                           : const Text(
-                              'Save Changes (PUT /api/users/me)',
+                              'Save Changes',
                               style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, letterSpacing: 0.5),
                             ),
                     ),

@@ -2,6 +2,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'core/services/app_update_service.dart';
 import 'core/services/notification_service.dart';
 import 'core/theme/app_theme.dart';
 import 'features/splash/presentation/splash_screen.dart';
@@ -24,8 +25,36 @@ void main() async {
   runApp(const ProviderScope(child: RidonovaApp()));
 }
 
-class RidonovaApp extends StatelessWidget {
+class RidonovaApp extends StatefulWidget {
   const RidonovaApp({super.key});
+
+  @override
+  State<RidonovaApp> createState() => _RidonovaAppState();
+}
+
+class _RidonovaAppState extends State<RidonovaApp> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      AppUpdateService.instance.checkForUpdate();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      AppUpdateService.instance.onAppResumed();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    AppUpdateService.instance.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {

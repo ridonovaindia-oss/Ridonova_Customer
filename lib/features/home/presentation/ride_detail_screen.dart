@@ -149,7 +149,8 @@ class _RideDetailScreenState extends ConsumerState<RideDetailScreen> {
     final distanceFare = _numVal(_details['distanceFare']);
     final timeFare = _numVal(_details['timeFare']);
     final discountAmt = _numVal(_details['discountAmount']);
-    final gstAmt = _numVal(_details['gstAmount']);
+    final isAutoRide = vehicleType.toLowerCase().contains('auto') || vehicleType.toLowerCase().contains('rickshaw');
+    final gstAmt = isAutoRide ? 0.0 : _numVal(_details['gstAmount']);
     final tipAmt = _numVal(_details['tipAmount'], init?.tipAmount ?? 0.0);
     final surge = _numVal(_details['surgeMultiplier'], 1.0);
     final distanceKm = _numVal(_details['distanceKm'] ?? _details['distance_km'], init?.distance ?? 0.0);
