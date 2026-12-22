@@ -76,6 +76,11 @@ class RideState {
     this.errorMessage,
   });
 
+  /// Estimated fare after promo / coupon. Use this (not [estimatedFare]) as fallback for a booked ride:
+  /// a ₹0 fare is valid when a coupon covers the whole ride.
+  double get payableEstimate =>
+      (estimatedFare - appliedDiscount).clamp(0.0, double.infinity).toDouble();
+
   RideState copyWith({
     LatLng? pickupLocation,
     LatLng? dropLocation,
@@ -494,7 +499,7 @@ class RideNotifier extends StateNotifier<RideState> {
               dropLat: state.dropLocation?.latitude ?? 0,
               dropLng: state.dropLocation?.longitude ?? 0,
               rideType: state.selectedRideType,
-              fare: state.estimatedFare,
+              fare: state.payableEstimate,
             );
         state = state.copyWith(
           clearCurrentRide: true,
@@ -537,7 +542,7 @@ class RideNotifier extends StateNotifier<RideState> {
           final resolvedFare =
               (parsedIncomingFare != null && parsedIncomingFare > 0)
                   ? parsedIncomingFare
-                  : (existing.fare > 0 ? existing.fare : state.estimatedFare);
+                  : (existing.fare > 0 ? existing.fare : state.payableEstimate);
 
           final updatedRide = RideModel(
             rideId: existing.rideId,
@@ -1286,7 +1291,7 @@ class RideNotifier extends StateNotifier<RideState> {
                 ? ride.fare
                 : ((state.currentRide?.fare ?? 0) > 0
                     ? state.currentRide!.fare
-                    : state.estimatedFare);
+                    : state.payableEstimate);
 
             final finalRide = RideModel(
               rideId: ride.rideId,

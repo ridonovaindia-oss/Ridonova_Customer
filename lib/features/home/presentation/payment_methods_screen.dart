@@ -3,8 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gap/gap.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/utils/app_snackbar.dart';
-import '../../auth/providers/auth_provider.dart';
-import '../providers/payment_provider.dart';
 import '../providers/ride_provider.dart';
 import '../providers/wallet_provider.dart';
 import 'wallet_screen.dart';
@@ -28,28 +26,10 @@ class _PaymentMethodsScreenState extends ConsumerState<PaymentMethodsScreen> {
   @override
   Widget build(BuildContext context) {
     final rideState = ref.watch(rideProvider);
-    final paymentState = ref.watch(paymentProvider);
     final walletState = ref.watch(walletProvider);
-    final user = ref.watch(authProvider).user;
     final selectedMethod = rideState.selectedPaymentMethod.toLowerCase();
     final isWalletSelected = selectedMethod == 'wallet';
     final isOnlineSelected = selectedMethod == 'upi' || selectedMethod == 'online' || selectedMethod == 'razorpay';
-    final isRidePaymentProcessing = paymentState.isProcessing && paymentState.purpose == PaymentFlowPurpose.ridePayment;
-
-    ref.listen<PaymentState>(paymentProvider, (previous, next) {
-      if (!(ModalRoute.of(context)?.isCurrent ?? false)) return;
-      if (next.purpose != PaymentFlowPurpose.ridePayment) return;
-
-      if (next.isSuccess && previous?.isSuccess != true) {
-        AppSnackBar.showSuccess(
-          context,
-          title: 'Payment Verified',
-          message: next.successMessage ?? 'Payment verified! Tx ID: ${next.transactionId ?? ''}',
-        );
-      } else if (next.errorMessage != null && previous?.errorMessage != next.errorMessage) {
-        AppSnackBar.showError(context, title: 'Razorpay Error', message: next.errorMessage!);
-      }
-    });
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -175,38 +155,6 @@ class _PaymentMethodsScreenState extends ConsumerState<PaymentMethodsScreen> {
                 ref.read(rideProvider.notifier).setPaymentMethod('upi');
                 AppSnackBar.showSuccess(context, title: 'Payment Method', message: 'UPI / Razorpay selected as primary payment method.');
               },
-            ),
-            const Gap(16),
-
-            // Direct Razorpay Test / Online Checkout Button
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primary,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                ),
-                icon: isRidePaymentProcessing
-                    ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                    : const Icon(Icons.payment_outlined),
-                label: Text(
-                  isRidePaymentProcessing ? 'Processing Order...' : 'Test Razorpay Payment (₹ 10.00)',
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                ),
-                onPressed: isRidePaymentProcessing
-                    ? null
-                    : () async {
-                        AppSnackBar.showSuccess(context, title: 'Initiating Razorpay', message: 'Generating order with backend...');
-                        await ref.read(paymentProvider.notifier).initiateRazorpayPayment(
-                              amount: 10.0,
-                              userName: user?.fullName ?? '',
-                              userPhone: user?.phone ?? '',
-                              userEmail: user?.email ?? '',
-                            );
-                      },
-              ),
             ),
             const Gap(16),
 

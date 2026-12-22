@@ -74,6 +74,8 @@ class _TripCompletionPaymentDialogState extends ConsumerState<TripCompletionPaym
     final captainName = widget.ride.captain?.name ?? 'Captain';
     final isProcessing = paymentState.isProcessing;
     final hasEnoughWallet = walletState.balance >= fareAmount;
+    // Coupon covered the whole fare: no payment method is needed
+    final nothingToPay = fareAmount <= 0;
     final deficit = (fareAmount - walletState.balance).clamp(0.0, 999999.0);
 
     // Listen to payment verification & wallet topup outcomes
@@ -123,9 +125,11 @@ class _TripCompletionPaymentDialogState extends ConsumerState<TripCompletionPaym
               ],
             ),
             const Gap(6),
-            const Text(
-              'You have safely reached your destination. Please select your payment method to complete the ride.',
-              style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+            Text(
+              nothingToPay
+                  ? 'You have safely reached your destination. Your coupon covered the full fare, so there is nothing to pay.'
+                  : 'You have safely reached your destination. Please select your payment method to complete the ride.',
+              style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
             ),
             const Gap(16),
 
@@ -179,6 +183,7 @@ class _TripCompletionPaymentDialogState extends ConsumerState<TripCompletionPaym
             ),
             const Gap(14),
 
+            if (!nothingToPay) ...[
             const Text(
               'Choose Payment Option:',
               style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: AppColors.textPrimary),
@@ -369,6 +374,7 @@ class _TripCompletionPaymentDialogState extends ConsumerState<TripCompletionPaym
               ),
             ),
             const Gap(22),
+            ],
 
             // Action Button
             SizedBox(
@@ -383,6 +389,10 @@ class _TripCompletionPaymentDialogState extends ConsumerState<TripCompletionPaym
                 onPressed: isProcessing
                     ? null
                     : () async {
+                        if (nothingToPay) {
+                          _safePop(true);
+                          return;
+                        }
                         if (_selectedPaymentMode == 'wallet') {
                           if (hasEnoughWallet) {
                             // Pay ride from wallet balance
@@ -416,7 +426,9 @@ class _TripCompletionPaymentDialogState extends ConsumerState<TripCompletionPaym
                 child: isProcessing
                     ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
                     : Text(
-                        _selectedPaymentMode == 'wallet'
+                        nothingToPay
+                            ? 'Continue & Rate Captain'
+                            : _selectedPaymentMode == 'wallet'
                             ? (hasEnoughWallet
                                 ? 'Pay ₹${fareAmount % 1 == 0 ? fareAmount.toStringAsFixed(0) : fareAmount.toStringAsFixed(2)} via Wallet & Rate Captain'
                                 : 'Top Up ₹${deficit.toStringAsFixed(0)} & Pay via Wallet')

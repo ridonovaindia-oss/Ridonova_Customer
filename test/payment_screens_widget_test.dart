@@ -353,7 +353,9 @@ void main() {
       expect(find.text('₹500.00'), findsOneWidget);
       expect(find.text('Add Money'), findsOneWidget);
       expect(find.text('UPI / Online (Razorpay)'), findsOneWidget);
-      expect(find.text('Test Razorpay Payment (₹ 10.00)'), findsOneWidget);
+
+      // No test payment button: it would charge customers real money on live keys
+      expect(find.textContaining('Test Razorpay'), findsNothing);
 
       // Verify Cash and Payment History options are removed from this screen as requested
       expect(find.text('Cash'), findsNothing);
@@ -630,4 +632,52 @@ void main() {
       expect(result, isTrue);
     },
   );
+
+  test('RideState.payableEstimate respects a coupon that covers the full fare', () {
+    expect(const RideState(estimatedFare: 120, appliedDiscount: 120).payableEstimate, 0);
+    expect(const RideState(estimatedFare: 120, appliedDiscount: 80).payableEstimate, 40);
+    expect(const RideState(estimatedFare: 120, appliedDiscount: 200).payableEstimate, 0);
+    expect(const RideState(estimatedFare: 120).payableEstimate, 120);
+  });
+
+  testWidgets('TripCompletionPaymentDialog asks for no payment when a coupon covered the full fare', (tester) async {
+    final testRide = RideModel(
+      rideId: 'RIDE-COUPON-0',
+      status: RideStatus.completed,
+      pickupAddress: 'A',
+      pickupLat: 20.29,
+      pickupLng: 85.82,
+      dropAddress: 'B',
+      dropLat: 20.30,
+      dropLng: 85.83,
+      rideType: RideType.cab,
+      fare: 0,
+    );
+    bool? result;
+
+    await tester.pumpWidget(
+      _TestApp(
+        repo: _FakePaymentRepository(),
+        child: Builder(
+          builder: (context) => ElevatedButton(
+            onPressed: () async {
+              result = await TripCompletionPaymentDialog.show(context, testRide);
+            },
+            child: const Text('Open'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Your coupon covered the full fare'), findsOneWidget);
+    expect(find.text('Choose Payment Option:'), findsNothing);
+    expect(find.text('Ridonova Wallet'), findsNothing);
+
+    await tester.tap(find.text('Continue & Rate Captain'));
+    await tester.pumpAndSettle();
+    expect(result, isTrue);
+  });
 }

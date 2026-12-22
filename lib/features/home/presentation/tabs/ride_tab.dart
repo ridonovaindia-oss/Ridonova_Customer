@@ -796,7 +796,7 @@ class _RideTabState extends ConsumerState<RideTab> {
 
     final double displayFare = ride.fare > 0
         ? ride.fare
-        : (rideState.estimatedFare > 0 ? rideState.estimatedFare : 0.0);
+        : rideState.payableEstimate;
     final String paymentLabel = rideState.selectedPaymentMethod.toUpperCase();
 
     final otpCode = ride.otp ?? '';
