@@ -17,7 +17,8 @@ class PromoFilter {
   int get hashCode => fare.hashCode ^ vehicleType.hashCode;
 }
 
-final promosCatalogProvider = FutureProvider.family<PromoCatalogResponse, PromoFilter?>((ref, filter) async {
+/// autoDispose: fetch fresh offers every time the sheet opens, so a coupon issued meanwhile is not missed
+final promosCatalogProvider = FutureProvider.autoDispose.family<PromoCatalogResponse, PromoFilter?>((ref, filter) async {
   final repository = ref.watch(rideRepositoryProvider);
   final response = await repository.getPromosCatalog(
     fare: filter?.fare,
