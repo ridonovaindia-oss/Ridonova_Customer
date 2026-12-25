@@ -81,6 +81,23 @@ class _SavedPlacesScreenState extends ConsumerState<SavedPlacesScreen> {
     }
   }
 
+  Future<void> _editPlace(SavedAddressModel place) async {
+    final result = await Navigator.of(
+      context,
+    ).push<SavedAddressModel>(MaterialPageRoute(builder: (_) => AddEditSavedPlaceScreen(place: place)));
+    if (result == null || !mounted) return;
+
+    final response = await ref.read(rideRepositoryProvider).updateAddress(place.id, result);
+    if (!mounted) return;
+
+    if (response.isSuccess) {
+      AppSnackBar.showSuccess(context, title: 'Updated', message: '${result.label} updated successfully!');
+      await _fetchAddresses(); // the server may also change which address is the default
+    } else {
+      AppSnackBar.showError(context, title: 'Failed', message: response.message ?? 'Could not update the address.');
+    }
+  }
+
   Future<void> _deletePlace(String id) async {
     final repo = ref.read(rideRepositoryProvider);
     final response = await repo.deleteAddress(id);
@@ -224,9 +241,7 @@ class _SavedPlacesScreenState extends ConsumerState<SavedPlacesScreen> {
                               children: [
                                 IconButton(
                                   icon: const Icon(Icons.edit_outlined, color: AppColors.secondary, size: 20),
-                                  onPressed: () {
-                                    AppSnackBar.showSuccess(context, title: 'Edit', message: 'Editing ${place.label}');
-                                  },
+                                  onPressed: () => _editPlace(place),
                                 ),
                                 IconButton(
                                   icon: const Icon(Icons.delete_outline, color: AppColors.error, size: 20),

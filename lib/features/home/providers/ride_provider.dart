@@ -916,7 +916,12 @@ class RideNotifier extends StateNotifier<RideState> {
   Future<bool> addSavedPassenger(SavedPassengerModel passenger) async {
     final response = await _rideRepository.addSavedPassenger(passenger);
     if (response.isSuccess && response.data != null) {
-      final updatedList = [...state.savedPassengers, response.data!];
+      // Same phone number again: the server updates that passenger, so replace it here too
+      final saved = response.data!;
+      final updatedList = [
+        saved,
+        ...state.savedPassengers.where((p) => p.id != saved.id),
+      ];
       state = state.copyWith(savedPassengers: updatedList);
       return true;
     }

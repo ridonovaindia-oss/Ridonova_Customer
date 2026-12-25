@@ -11,7 +11,10 @@ import '../data/models/saved_address_model.dart';
 import 'location_search_screen.dart';
 
 class AddEditSavedPlaceScreen extends ConsumerStatefulWidget {
-  const AddEditSavedPlaceScreen({super.key});
+  /// Address being edited; null when adding a new one
+  final SavedAddressModel? place;
+
+  const AddEditSavedPlaceScreen({super.key, this.place});
 
   @override
   ConsumerState<AddEditSavedPlaceScreen> createState() => _AddEditSavedPlaceScreenState();
@@ -23,12 +26,21 @@ class _AddEditSavedPlaceScreenState extends ConsumerState<AddEditSavedPlaceScree
   LatLng _currentLatLng = const LatLng(20.2961, 85.8245);
   GoogleMapController? _mapController;
   bool _isMapDragging = false;
+  bool _pinMoved = false;
 
   final List<String> _categories = ['Home', 'Work', 'Gym', 'Other'];
 
   @override
   void initState() {
     super.initState();
+    final place = widget.place;
+    if (place != null) {
+      _selectedCategory = place.label;
+      if (!_categories.contains(place.label)) _categories.add(place.label);
+      _addressText = place.addressText;
+      _currentLatLng = LatLng(place.lat, place.lng);
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _fetchInitialLocation();
     });
@@ -114,6 +126,13 @@ class _AddEditSavedPlaceScreenState extends ConsumerState<AddEditSavedPlaceScree
         _isMapDragging = false;
       });
     }
+    // The map also reports idle on load: keep the saved address until the pin is really moved
+    final place = widget.place;
+    if (place != null && !_pinMoved) {
+      final isAtSavedSpot = (_currentLatLng.latitude - place.lat).abs() < 0.00001 && (_currentLatLng.longitude - place.lng).abs() < 0.00001;
+      if (isAtSavedSpot) return;
+      _pinMoved = true;
+    }
     _reverseGeocode(_currentLatLng);
   }
 
@@ -127,13 +146,14 @@ class _AddEditSavedPlaceScreenState extends ConsumerState<AddEditSavedPlaceScree
       return;
     }
 
+    final place = widget.place;
     final newPlace = SavedAddressModel(
-      id: '',
+      id: place?.id ?? '',
       label: _selectedCategory,
       addressText: _addressText,
       lat: _currentLatLng.latitude,
       lng: _currentLatLng.longitude,
-      isDefault: _selectedCategory == 'Home',
+      isDefault: place != null && place.label == _selectedCategory ? place.isDefault : _selectedCategory == 'Home',
     );
     Navigator.of(context).pop(newPlace);
   }
@@ -256,9 +276,9 @@ class _AddEditSavedPlaceScreenState extends ConsumerState<AddEditSavedPlaceScree
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text(
-                        'Add to favourites',
-                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppColors.textPrimary),
+                      Text(
+                        widget.place == null ? 'Add to favourites' : 'Edit favourite',
+                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppColors.textPrimary),
                       ),
                       OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
@@ -355,7 +375,10 @@ class _AddEditSavedPlaceScreenState extends ConsumerState<AddEditSavedPlaceScree
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                       ),
                       onPressed: _savePlace,
-                      child: const Text('Add to favourite', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, letterSpacing: 0.5)),
+                      child: Text(
+                        widget.place == null ? 'Add to favourite' : 'Save changes',
+                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, letterSpacing: 0.5),
+                      ),
                     ),
                   ),
                 ],

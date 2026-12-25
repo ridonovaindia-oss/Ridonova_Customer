@@ -732,12 +732,10 @@ class RideRepositoryImpl implements RideRepository {
     return await apiService.get<List<SavedPassengerModel>>(
       ApiEndpoints.riderPassengers,
       fromJson: (json) {
-        if (json is Map<String, dynamic> && json['data'] is List) {
-          return (json['data'] as List).map((e) => SavedPassengerModel.fromJson(e as Map<String, dynamic>)).toList();
-        } else if (json is List) {
-          return json.map((e) => SavedPassengerModel.fromJson(e as Map<String, dynamic>)).toList();
-        }
-        return [];
+        // Accept both shapes: data: [...] and data: {passengers: [...]}
+        final data = json is Map ? json['data'] : json;
+        final list = data is Map ? data['passengers'] : data;
+        return (list is List ? list : const []).map((e) => SavedPassengerModel.fromJson(Map<String, dynamic>.from(e as Map))).toList();
       },
     );
   }
