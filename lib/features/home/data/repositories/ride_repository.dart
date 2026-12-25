@@ -271,8 +271,10 @@ class RideRepositoryImpl implements RideRepository {
     return await apiService.get<List<SavedAddressModel>>(
       ApiEndpoints.addresses,
       fromJson: (json) {
-        final root = json['data'] is List ? json['data'] : (json is List ? json : []);
-        return (root as List).map((e) => SavedAddressModel.fromJson(e as Map<String, dynamic>)).toList();
+        // Accept both shapes: data: [...] and data: {addresses: [...]}
+        final data = json is Map ? json['data'] : json;
+        final list = data is Map ? data['addresses'] : data;
+        return (list is List ? list : const []).map((e) => SavedAddressModel.fromJson(Map<String, dynamic>.from(e as Map))).toList();
       },
     );
   }

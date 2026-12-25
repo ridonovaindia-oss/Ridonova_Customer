@@ -17,6 +17,8 @@ class SavedAddressModel {
   });
 
   factory SavedAddressModel.fromJson(Map<String, dynamic> json) {
+    // Server may wrap the saved address as {address: {...}}
+    if (json['address'] is Map) json = Map<String, dynamic>.from(json['address'] as Map);
     return SavedAddressModel(
       id: json['id']?.toString() ?? json['_id']?.toString() ?? '',
       label: json['label']?.toString() ?? 'Other',
