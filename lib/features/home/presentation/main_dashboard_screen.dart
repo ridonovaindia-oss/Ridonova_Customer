@@ -2,11 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../data/models/pending_ride_payment_model.dart';
+import '../providers/pending_ride_payment_provider.dart';
 import '../providers/ride_provider.dart';
 import 'tabs/all_services_tab.dart';
 import 'tabs/my_rides_tab.dart';
 import 'tabs/profile_tab.dart';
 import 'tabs/ride_tab.dart';
+import 'widgets/pending_ride_payment.dart';
 
 class MainDashboardScreen extends ConsumerStatefulWidget {
   const MainDashboardScreen({super.key});
@@ -15,7 +18,7 @@ class MainDashboardScreen extends ConsumerStatefulWidget {
   ConsumerState<MainDashboardScreen> createState() => _MainDashboardScreenState();
 }
 
-class _MainDashboardScreenState extends ConsumerState<MainDashboardScreen> {
+class _MainDashboardScreenState extends ConsumerState<MainDashboardScreen> with WidgetsBindingObserver {
   int _currentIndex = 0;
 
   final List<Widget> _tabs = const [RideTab(), AllServicesTab(), MyRidesTab(), ProfileTab()];
@@ -23,15 +26,34 @@ class _MainDashboardScreenState extends ConsumerState<MainDashboardScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.read(pendingRidePaymentProvider.notifier).refresh(reset: true);
       // Fetch user profile from GET /api/users/me in the background when arriving on HomeScreen
       ref.read(authProvider.notifier).fetchUserProfile();
     });
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) ref.read(pendingRidePaymentProvider.notifier).refresh();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final hasActiveRide = ref.watch(rideProvider.select((s) => s.currentRide != null));
+
+    ref.listen<PendingRidePaymentModel?>(pendingRidePaymentProvider, (previous, next) {
+      if (next == null || next.rideId == previous?.rideId) return;
+      if (ref.read(rideProvider).currentRide != null) return; // never cover a live trip; the banner stays
+      showPendingRidePayment(context, ref, next);
+    });
 
     return PopScope(
       canPop: !hasActiveRide && _currentIndex == 0,

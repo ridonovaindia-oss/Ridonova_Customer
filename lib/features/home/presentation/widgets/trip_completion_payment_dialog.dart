@@ -4,26 +4,59 @@ import 'package:gap/gap.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/utils/app_snackbar.dart';
 import '../../../auth/providers/auth_provider.dart';
+import '../../data/models/pending_ride_payment_model.dart';
 import '../../data/models/ride_models.dart';
 import '../../providers/payment_provider.dart';
 import '../../providers/ride_provider.dart';
 import '../../providers/wallet_provider.dart';
+import '../support/help_support_screen.dart';
 import 'ride_invoice_bottom_sheet.dart';
 
+String formatRupees(double amount) => amount % 1 == 0 ? amount.toStringAsFixed(0) : amount.toStringAsFixed(2);
+
+/// Pay the fare: right after the trip, or later when the captain reported it as not received ([isPending])
 class TripCompletionPaymentDialog extends ConsumerStatefulWidget {
-  final RideModel ride;
+  final String rideId;
+  final double fare;
+  final String captainName;
+  final bool isPending;
 
-  const TripCompletionPaymentDialog({super.key, required this.ride});
+  TripCompletionPaymentDialog({super.key, required RideModel ride})
+    : rideId = ride.rideId,
+      fare = ride.fare,
+      captainName = ride.captain?.name ?? 'Captain',
+      isPending = false;
 
-  static Future<bool?> show(BuildContext context, RideModel ride) async {
-    return await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      isDismissible: false,
-      enableDrag: false,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => TripCompletionPaymentDialog(ride: ride),
-    );
+  TripCompletionPaymentDialog.pending({super.key, required PendingRidePaymentModel payment})
+    : rideId = payment.rideId,
+      fare = payment.amount,
+      captainName = payment.driverName,
+      isPending = true;
+
+  static bool _isOpen = false;
+
+  static Future<bool?> show(BuildContext context, RideModel ride) => _open(context, TripCompletionPaymentDialog(ride: ride));
+
+  static Future<bool?> showPending(BuildContext context, PendingRidePaymentModel payment) =>
+      _open(context, TripCompletionPaymentDialog.pending(payment: payment));
+
+  /// One payment sheet at a time
+  static Future<bool?> _open(BuildContext context, TripCompletionPaymentDialog dialog) async {
+    if (_isOpen) return null;
+    _isOpen = true;
+    try {
+      return await showModalBottomSheet<bool>(
+        context: context,
+        isScrollControlled: true,
+        isDismissible: false,
+        enableDrag: false,
+        backgroundColor: Colors.transparent,
+        // The phone's back button must not close the fare screen of a trip that just ended
+        builder: (ctx) => PopScope(canPop: dialog.isPending, child: dialog),
+      );
+    } finally {
+      _isOpen = false;
+    }
   }
 
   @override
@@ -48,7 +81,9 @@ class _TripCompletionPaymentDialogState extends ConsumerState<TripCompletionPaym
   void initState() {
     super.initState();
     final preferred = ref.read(rideProvider).selectedPaymentMethod.toLowerCase();
-    if (preferred == 'wallet') {
+    if (widget.isPending) {
+      _selectedPaymentMode = 'upi';
+    } else if (preferred == 'wallet') {
       _selectedPaymentMode = 'wallet';
     } else if (preferred == 'upi' || preferred == 'online' || preferred == 'razorpay') {
       _selectedPaymentMode = 'upi';
@@ -70,8 +105,8 @@ class _TripCompletionPaymentDialogState extends ConsumerState<TripCompletionPaym
     final paymentState = ref.watch(paymentProvider);
     final walletState = ref.watch(walletProvider);
     final user = ref.watch(authProvider).user;
-    final fareAmount = widget.ride.fare;
-    final captainName = widget.ride.captain?.name ?? 'Captain';
+    final fareAmount = widget.fare;
+    final captainName = widget.captainName;
     final isProcessing = paymentState.isProcessing;
     final hasEnoughWallet = walletState.balance >= fareAmount;
     // Coupon covered the whole fare: no payment method is needed
@@ -114,19 +149,29 @@ class _TripCompletionPaymentDialogState extends ConsumerState<TripCompletionPaym
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
             // Header
-            const Row(
+            Row(
               children: [
-                Icon(Icons.check_circle, color: AppColors.success, size: 28),
-                Gap(10),
-                Text(
-                  'Trip Completed! 🎉',
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: AppColors.textPrimary),
+                Icon(
+                  widget.isPending ? Icons.error_outline : Icons.check_circle,
+                  color: widget.isPending ? AppColors.error : AppColors.success,
+                  size: 28,
                 ),
+                const Gap(10),
+                Expanded(
+                  child: Text(
+                    widget.isPending ? 'Previous ride payment pending' : 'Trip Completed! 🎉',
+                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: AppColors.textPrimary),
+                  ),
+                ),
+                if (widget.isPending)
+                  IconButton(icon: const Icon(Icons.close), tooltip: 'Later', onPressed: isProcessing ? null : () => _safePop(false)),
               ],
             ),
             const Gap(6),
             Text(
-              nothingToPay
+              widget.isPending
+                  ? 'Captain $captainName has not received the payment for your last ride. Please pay it to book your next ride.'
+                  : nothingToPay
                   ? 'You have safely reached your destination. Your coupon covered the full fare, so there is nothing to pay.'
                   : 'You have safely reached your destination. Please select your payment method to complete the ride.',
               style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
@@ -177,7 +222,7 @@ class _TripCompletionPaymentDialogState extends ConsumerState<TripCompletionPaym
                   style: TextStyle(fontSize: 12, color: AppColors.primary, fontWeight: FontWeight.bold),
                 ),
                 onPressed: () {
-                  RideInvoiceBottomSheet.show(context, rideId: widget.ride.rideId);
+                  RideInvoiceBottomSheet.show(context, rideId: widget.rideId);
                 },
               ),
             ),
@@ -273,8 +318,8 @@ class _TripCompletionPaymentDialogState extends ConsumerState<TripCompletionPaym
             ),
             const Gap(10),
 
-            // Option 2: Cash
-            GestureDetector(
+            // Option 2: Cash (only right after the trip, while the captain is there)
+            if (!widget.isPending) GestureDetector(
               onTap: () {
                 setState(() {
                   _selectedPaymentMode = 'cash';
@@ -397,7 +442,7 @@ class _TripCompletionPaymentDialogState extends ConsumerState<TripCompletionPaym
                           if (hasEnoughWallet) {
                             // Pay ride from wallet balance
                             await ref.read(paymentProvider.notifier).payRideWithWallet(
-                                  rideId: widget.ride.rideId,
+                                  rideId: widget.rideId,
                                   amount: fareAmount,
                                 );
                           } else {
@@ -416,7 +461,7 @@ class _TripCompletionPaymentDialogState extends ConsumerState<TripCompletionPaym
                           // UPI / Razorpay Online Payment
                           await ref.read(paymentProvider.notifier).initiateRazorpayPayment(
                                 amount: fareAmount,
-                                rideId: widget.ride.rideId,
+                                rideId: widget.rideId,
                                 userName: user?.fullName ?? '',
                                 userPhone: user?.phone ?? '',
                                 userEmail: user?.email ?? '',
@@ -430,7 +475,7 @@ class _TripCompletionPaymentDialogState extends ConsumerState<TripCompletionPaym
                             ? 'Continue & Rate Captain'
                             : _selectedPaymentMode == 'wallet'
                             ? (hasEnoughWallet
-                                ? 'Pay ₹${fareAmount % 1 == 0 ? fareAmount.toStringAsFixed(0) : fareAmount.toStringAsFixed(2)} via Wallet & Rate Captain'
+                                ? 'Pay ₹${fareAmount % 1 == 0 ? fareAmount.toStringAsFixed(0) : fareAmount.toStringAsFixed(2)} via Wallet${widget.isPending ? '' : ' & Rate Captain'}'
                                 : 'Top Up ₹${deficit.toStringAsFixed(0)} & Pay via Wallet')
                             : (_selectedPaymentMode == 'cash'
                                 ? 'Pay Cash (₹${fareAmount % 1 == 0 ? fareAmount.toStringAsFixed(0) : fareAmount.toStringAsFixed(2)}) & Rate Captain'
@@ -439,6 +484,15 @@ class _TripCompletionPaymentDialogState extends ConsumerState<TripCompletionPaym
                       ),
               ),
             ),
+            if (widget.isPending)
+              Center(
+                child: TextButton(
+                  onPressed: isProcessing
+                      ? null
+                      : () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const HelpSupportScreen())),
+                  child: const Text('Already paid in cash? Contact support', style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+                ),
+              ),
           ],
         ),
       ),

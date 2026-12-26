@@ -26,6 +26,7 @@ class SocketService {
   final _chatTypingController = StreamController<Map<String, dynamic>>.broadcast();
   final _chatReadController = StreamController<Map<String, dynamic>>.broadcast();
   final _walletUpdateController = StreamController<Map<String, dynamic>>.broadcast();
+  final _ridePaymentController = StreamController<Map<String, dynamic>>.broadcast();
   final _connectionStateController = StreamController<bool>.broadcast();
 
   Stream<Map<String, dynamic>> get locationUpdates => _locationUpdateController.stream;
@@ -36,6 +37,7 @@ class SocketService {
   Stream<Map<String, dynamic>> get chatTypingUpdates => _chatTypingController.stream;
   Stream<Map<String, dynamic>> get chatReadUpdates => _chatReadController.stream;
   Stream<Map<String, dynamic>> get walletUpdates => _walletUpdateController.stream;
+  Stream<Map<String, dynamic>> get ridePaymentUpdates => _ridePaymentController.stream;
   Stream<bool> get connectionState => _connectionStateController.stream;
 
   bool get isConnected => _socket?.connected ?? false;
@@ -210,6 +212,13 @@ class SocketService {
       _socket!.on('rider_wallet_updated', handleWalletUpdate);
       _socket!.on('wallet:updated', handleWalletUpdate);
 
+      // 6. Captain reported the fare as not received, or that report was settled
+      void handleRidePayment(dynamic data) {
+        if (data is Map) _ridePaymentController.add(Map<String, dynamic>.from(data));
+      }
+      _socket!.on('ride_payment_pending', handleRidePayment);
+      _socket!.on('ride_payment_cleared', handleRidePayment);
+
       _socket!.connect();
     } catch (e) {
       print('❌ [Socket] Failed to initialize socket: $e');
@@ -288,6 +297,7 @@ class SocketService {
     _chatTypingController.close();
     _chatReadController.close();
     _walletUpdateController.close();
+    _ridePaymentController.close();
     _connectionStateController.close();
   }
 }

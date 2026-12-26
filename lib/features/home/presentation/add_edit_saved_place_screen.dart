@@ -26,7 +26,9 @@ class _AddEditSavedPlaceScreenState extends ConsumerState<AddEditSavedPlaceScree
   LatLng _currentLatLng = const LatLng(20.2961, 85.8245);
   GoogleMapController? _mapController;
   bool _isMapDragging = false;
-  bool _pinMoved = false;
+
+  /// Keep [_addressText] as it is (saved address, or a search result) until the user moves the map
+  bool _keepAddress = false;
 
   final List<String> _categories = ['Home', 'Work', 'Gym', 'Other'];
 
@@ -39,6 +41,7 @@ class _AddEditSavedPlaceScreenState extends ConsumerState<AddEditSavedPlaceScree
       if (!_categories.contains(place.label)) _categories.add(place.label);
       _addressText = place.addressText;
       _currentLatLng = LatLng(place.lat, place.lng);
+      _keepAddress = true;
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -49,6 +52,7 @@ class _AddEditSavedPlaceScreenState extends ConsumerState<AddEditSavedPlaceScree
   Future<void> _fetchInitialLocation() async {
     final locationService = ref.read(locationServiceProvider);
     final position = await locationService.getCurrentLocation();
+    if (!mounted || _keepAddress) return;
     if (position != null) {
       final latLng = LatLng(position.latitude, position.longitude);
       _currentLatLng = latLng;
@@ -65,6 +69,7 @@ class _AddEditSavedPlaceScreenState extends ConsumerState<AddEditSavedPlaceScree
     });
     try {
       final placemarks = await placemarkFromCoordinates(location.latitude, location.longitude);
+      if (_keepAddress) return;
       if (placemarks.isNotEmpty) {
         final place = placemarks.first;
         final List<String> addressComponents = [];
@@ -103,7 +108,7 @@ class _AddEditSavedPlaceScreenState extends ConsumerState<AddEditSavedPlaceScree
         }
       }
     } catch (_) {
-      if (mounted) {
+      if (mounted && !_keepAddress) {
         setState(() {
           _addressText = '${location.latitude.toStringAsFixed(4)}, ${location.longitude.toStringAsFixed(4)}';
         });
@@ -112,6 +117,7 @@ class _AddEditSavedPlaceScreenState extends ConsumerState<AddEditSavedPlaceScree
   }
 
   void _onCameraMove(CameraPosition position) {
+    if (_keepAddress) return;
     _currentLatLng = position.target;
     if (!_isMapDragging) {
       setState(() {
@@ -126,18 +132,21 @@ class _AddEditSavedPlaceScreenState extends ConsumerState<AddEditSavedPlaceScree
         _isMapDragging = false;
       });
     }
-    // The map also reports idle on load: keep the saved address until the pin is really moved
-    final place = widget.place;
-    if (place != null && !_pinMoved) {
-      final isAtSavedSpot = (_currentLatLng.latitude - place.lat).abs() < 0.00001 && (_currentLatLng.longitude - place.lng).abs() < 0.00001;
-      if (isAtSavedSpot) return;
-      _pinMoved = true;
-    }
+    if (_keepAddress) return;
     _reverseGeocode(_currentLatLng);
   }
 
   Future<void> _openSearchScreen() async {
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const LocationSearchScreen()));
+    final result = await Navigator.of(
+      context,
+    ).push<Map<String, dynamic>>(MaterialPageRoute(builder: (_) => const LocationSearchScreen(pickOnly: true)));
+    if (result == null || !mounted) return;
+    setState(() {
+      _keepAddress = true;
+      _currentLatLng = result['latLng'] as LatLng;
+      _addressText = result['address'] as String;
+    });
+    _mapController?.animateCamera(CameraUpdate.newLatLngZoom(_currentLatLng, 16.5));
   }
 
   void _savePlace() {
@@ -173,14 +182,22 @@ class _AddEditSavedPlaceScreenState extends ConsumerState<AddEditSavedPlaceScree
 
   @override
   Widget build(BuildContext context) {
+    // The bottom sheet hides the lower part of the map. This padding moves the map's own centre (the spot that gets
+    // saved) into the visible part, and the tip of the pin below is placed exactly on that centre.
+    final hiddenMapHeight = MediaQuery.sizeOf(context).height * 0.45;
+
     return Scaffold(
       body: Stack(
         children: [
           // 1. Google Map Background
-          GoogleMap(
-            initialCameraPosition: CameraPosition(target: _currentLatLng, zoom: 15.5),
+          Listener(
+            onPointerDown: (_) => _keepAddress = false,
+            child: GoogleMap(
+            padding: EdgeInsets.only(bottom: hiddenMapHeight),
+            initialCameraPosition: CameraPosition(target: _currentLatLng, zoom: 16.5),
             onMapCreated: (controller) {
               _mapController = controller;
+              controller.moveCamera(CameraUpdate.newLatLngZoom(_currentLatLng, 16.5));
             },
             onCameraMove: _onCameraMove,
             onCameraIdle: _onCameraIdle,
@@ -188,13 +205,19 @@ class _AddEditSavedPlaceScreenState extends ConsumerState<AddEditSavedPlaceScree
             myLocationButtonEnabled: false,
             zoomControlsEnabled: false,
             compassEnabled: false,
+            ),
           ),
 
-          // 2. Central Pin ("Saving this location")
-          Center(
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 180),
-              child: Column(
+          // 2. Central Pin ("Saving this location"): the dark dot at its bottom marks the saved spot
+          Positioned.fill(
+            bottom: hiddenMapHeight,
+            child: IgnorePointer(
+              child: Center(
+                child: FractionalTranslation(
+                  translation: const Offset(0, -0.5),
+                  child: Transform.translate(
+                    offset: const Offset(0, 5), // half of the dot
+                    child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   AnimatedScale(
@@ -237,9 +260,13 @@ class _AddEditSavedPlaceScreenState extends ConsumerState<AddEditSavedPlaceScree
                   Container(
                     width: 10,
                     height: 10,
+                    key: const Key('saved_place_pin_dot'),
                     decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
                   ),
                 ],
+              ),
+                  ),
+                ),
               ),
             ),
           ),

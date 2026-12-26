@@ -11,7 +11,10 @@ import 'map_picker_screen.dart';
 import 'widgets/book_for_someone_else_sheet.dart';
 
 class LocationSearchScreen extends ConsumerStatefulWidget {
-  const LocationSearchScreen({super.key});
+  /// true: only return the chosen place as {latLng, address}; the ride's pickup and drop are not touched
+  final bool pickOnly;
+
+  const LocationSearchScreen({super.key, this.pickOnly = false});
 
   @override
   ConsumerState<LocationSearchScreen> createState() => _LocationSearchScreenState();
@@ -30,6 +33,7 @@ class _LocationSearchScreenState extends ConsumerState<LocationSearchScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.pickOnly) return;
     final rideState = ref.read(rideProvider);
     _pickupController.text = rideState.pickupAddress ?? 'Current Location (Wazirabad, New Delhi)';
     _dropController.text = rideState.dropAddress ?? '';
@@ -77,6 +81,17 @@ class _LocationSearchScreenState extends ConsumerState<LocationSearchScreen> {
   }
 
   void _onSelectSuggestion(LocationSuggestionModel suggestion) {
+    if (widget.pickOnly) {
+      if (suggestion.latitude == null || suggestion.longitude == null) {
+        AppSnackBar.showError(context, title: 'Location not found', message: 'Please choose another result or move the pin on the map.');
+        return;
+      }
+      Navigator.of(context).pop({
+        'latLng': LatLng(suggestion.latitude!, suggestion.longitude!),
+        'address': [suggestion.title, suggestion.subtitle].where((s) => s.trim().isNotEmpty).join(', '),
+      });
+      return;
+    }
     setState(() {
       final fullAddress = '${suggestion.title}, ${suggestion.subtitle}';
       if (_activeField == 'pickup') {
@@ -122,7 +137,7 @@ class _LocationSearchScreenState extends ConsumerState<LocationSearchScreen> {
         ),
         actions: [
           // "For me" booking dropdown
-          GestureDetector(
+          if (!widget.pickOnly) GestureDetector(
             onTap: () {
               BookForSomeoneElseSheet.show(context);
             },
@@ -167,7 +182,7 @@ class _LocationSearchScreenState extends ConsumerState<LocationSearchScreen> {
                   Row(
                     children: [
                       // Indicator dots & line
-                      Column(
+                      if (!widget.pickOnly) Column(
                         children: [
                           Container(
                             width: 12,
@@ -192,14 +207,14 @@ class _LocationSearchScreenState extends ConsumerState<LocationSearchScreen> {
                           ),
                         ],
                       ),
-                      const Gap(14),
+                      if (!widget.pickOnly) const Gap(14),
 
                       // Textfields
                       Expanded(
                         child: Column(
                           children: [
                             // Pickup Field
-                            GestureDetector(
+                            if (!widget.pickOnly) GestureDetector(
                               onTap: () => setState(() => _activeField = 'pickup'),
                               child: AbsorbPointer(
                                 absorbing: _activeField != 'pickup',
@@ -224,7 +239,7 @@ class _LocationSearchScreenState extends ConsumerState<LocationSearchScreen> {
                                 ),
                               ),
                             ),
-                            const Gap(10),
+                            if (!widget.pickOnly) const Gap(10),
 
                             // Drop Field
                             GestureDetector(
@@ -236,7 +251,7 @@ class _LocationSearchScreenState extends ConsumerState<LocationSearchScreen> {
                                   autofocus: true,
                                   onChanged: (val) => _fetchSuggestions(val),
                                   decoration: InputDecoration(
-                                    hintText: 'Drop location',
+                                    hintText: widget.pickOnly ? 'Search area, street or landmark' : 'Drop location',
                                     hintStyle: const TextStyle(color: AppColors.textSecondary),
                                     filled: true,
                                     fillColor: _activeField == 'drop' ? AppColors.background : Colors.transparent,
@@ -259,7 +274,7 @@ class _LocationSearchScreenState extends ConsumerState<LocationSearchScreen> {
                       const Gap(8),
 
                       // Add Stop Button (+)
-                      IconButton(
+                      if (!widget.pickOnly) IconButton(
                         icon: const Icon(Icons.add, color: AppColors.textPrimary, size: 22),
                         onPressed: () {
                           AppSnackBar.showSuccess(context, title: 'Multi-Stop', message: 'Add stop feature enabled');
@@ -267,10 +282,10 @@ class _LocationSearchScreenState extends ConsumerState<LocationSearchScreen> {
                       ),
                     ],
                   ),
-                  const Gap(16),
+                  if (!widget.pickOnly) const Gap(16),
 
                   // Map Picker Button
-                  Align(
+                  if (!widget.pickOnly) Align(
                     alignment: Alignment.centerLeft,
                     child: OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
@@ -361,7 +376,7 @@ class _LocationSearchScreenState extends ConsumerState<LocationSearchScreen> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
-                          trailing: IconButton(
+                          trailing: widget.pickOnly ? null : IconButton(
                             icon: const Icon(Icons.favorite_border, color: AppColors.textSecondary, size: 20),
                             onPressed: () {
                               AppSnackBar.showSuccess(context, title: 'Favourite', message: '${suggestion.title} added to favourites');

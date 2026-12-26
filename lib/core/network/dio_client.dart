@@ -14,6 +14,8 @@ final dioProvider = Provider<Dio>((ref) {
       headers: {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
+        // Tells the server that this app can show and pay an unpaid previous ride
+        'x-client-features': 'pending-ride-payment',
       },
     ),
   );

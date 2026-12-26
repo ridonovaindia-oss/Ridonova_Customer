@@ -269,6 +269,10 @@ class PaymentNotifier extends StateNotifier<PaymentState> {
 
     final response = await createOrderCall();
 
+    if (!response.isSuccess && response.errors is Map && response.errors['code'] == 'RIDE_ALREADY_PAID') {
+      state = state.copyWith(isProcessing: false, isSuccess: true, successMessage: response.message);
+      return true;
+    }
     if (!response.isSuccess || response.data == null) {
       state = state.copyWith(
         isProcessing: false,

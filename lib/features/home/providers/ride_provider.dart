@@ -10,6 +10,7 @@ import '../../../core/utils/polyline_route_tracker.dart';
 import '../data/models/ride_models.dart';
 import '../data/repositories/ride_repository.dart';
 import 'wallet_provider.dart';
+import 'pending_ride_payment_provider.dart';
 
 enum RideType { bike, auto, cab }
 
@@ -1137,6 +1138,9 @@ class RideNotifier extends StateNotifier<RideState> {
         }
         return true;
       } else {
+        if (response.errors is Map && response.errors['code'] == 'PREVIOUS_RIDE_UNPAID') {
+          await _ref.read(pendingRidePaymentProvider.notifier).refresh();
+        }
         state = state.copyWith(
           isBooking: false,
           errorMessage:

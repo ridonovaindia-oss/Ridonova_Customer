@@ -14,6 +14,7 @@ import '../../data/models/emergency_contact_model.dart';
 import '../../data/repositories/ride_repository.dart';
 import '../../providers/emergency_provider.dart';
 import '../../providers/favorite_drivers_provider.dart';
+import '../../providers/pending_ride_payment_provider.dart';
 import '../../providers/ride_provider.dart';
 import '../../../../core/widgets/shimmer_widget.dart';
 import '../location_search_screen.dart';
@@ -25,6 +26,7 @@ import '../wallet_screen.dart';
 import '../../providers/ride_chat_provider.dart';
 import '../widgets/cancel_ride_bottom_sheet.dart';
 import '../widgets/home_shimmer_loading.dart';
+import '../widgets/pending_ride_payment.dart';
 import '../widgets/rate_captain_dialog.dart';
 import '../widgets/rider_waiting_banner.dart';
 import '../widgets/trip_completion_payment_dialog.dart';
@@ -400,6 +402,7 @@ class _RideTabState extends ConsumerState<RideTab> {
       }
     } finally {
       _isShowingCompletionFlow = false;
+      if (mounted) ref.read(pendingRidePaymentProvider.notifier).refresh();
     }
   }
 
@@ -1855,6 +1858,7 @@ class _RideTabState extends ConsumerState<RideTab> {
           ),
         ),
         const Gap(16),
+        const PendingRidePaymentBanner(),
 
         // Quick Service Category Chips (Uber / Rapido Style)
         Row(
@@ -2354,6 +2358,7 @@ class _RideTabState extends ConsumerState<RideTab> {
           ),
         ),
         const Gap(16),
+        const PendingRidePaymentBanner(),
 
         // Route Summary Header
         Row(
@@ -2823,6 +2828,11 @@ class _RideTabState extends ConsumerState<RideTab> {
             onPressed: rideState.isBooking
                 ? null
                 : () async {
+                    final pending = ref.read(pendingRidePaymentProvider);
+                    if (pending != null) {
+                      await showPendingRidePayment(context, ref, pending);
+                      return;
+                    }
                     final selectedFavoriteDriver = ref.read(
                       selectedFavoriteDriverProvider,
                     );
@@ -2832,11 +2842,13 @@ class _RideTabState extends ConsumerState<RideTab> {
                           favoriteDriverId: selectedFavoriteDriver?.driverId,
                         );
                     if (context.mounted && !success) {
+                      // The dashboard shows the payment screen when a previous ride turns out to be unpaid
+                      if (ref.read(pendingRidePaymentProvider) != null) return;
                       AppSnackBar.showError(
                         context,
                         title: 'Booking Failed',
                         message:
-                            rideState.errorMessage ??
+                            ref.read(rideProvider).errorMessage ??
                             'Failed to book ride. Please try again.',
                       );
                     } else if (success) {

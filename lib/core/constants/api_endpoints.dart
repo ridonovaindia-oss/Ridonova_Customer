@@ -22,6 +22,9 @@ class ApiEndpoints {
   static const String updateFcmToken = '/api/fcm-token';
   static const String deleteAccount = '/api/rider/account';
 
+  // Unpaid fare of a previous ride
+  static const String pendingRidePayment = '/api/rider/rides/pending-payment';
+
   // Saved Addresses Endpoints
   static const String addresses = '/api/rider/addresses';
   static String addressDetail(String id) => '/api/rider/addresses/$id';

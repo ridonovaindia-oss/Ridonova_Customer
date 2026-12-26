@@ -3,6 +3,7 @@ import '../../../../core/constants/api_endpoints.dart';
 import '../../../../core/network/api_response.dart';
 import '../../../../core/network/api_service.dart';
 import '../models/payment_models.dart';
+import '../models/pending_ride_payment_model.dart';
 
 final paymentRepositoryProvider = Provider<PaymentRepository>((ref) {
   final apiService = ref.watch(apiServiceProvider);
@@ -10,6 +11,8 @@ final paymentRepositoryProvider = Provider<PaymentRepository>((ref) {
 });
 
 abstract class PaymentRepository {
+  Future<ApiResponse<PendingRidePaymentModel?>> getPendingRidePayment();
+
   Future<ApiResponse<RazorpayOrderModel>> createRazorpayOrder({
     required double amount,
     String? rideId,
@@ -108,6 +111,7 @@ class PaymentRepositoryImpl implements PaymentRepository {
       return ApiResponse.failure(
         res.message ?? 'Request failed. Please try again.',
         statusCode: res.statusCode,
+        errors: res.errors,
       );
     }
 
@@ -123,6 +127,17 @@ class PaymentRepositoryImpl implements PaymentRepository {
       parser(raw),
       statusCode: res.statusCode,
       message: _extractMessage(raw) ?? res.message,
+    );
+  }
+
+  @override
+  Future<ApiResponse<PendingRidePaymentModel?>> getPendingRidePayment() {
+    return apiService.get<PendingRidePaymentModel?>(
+      ApiEndpoints.pendingRidePayment,
+      fromJson: (json) {
+        final data = json is Map ? json['data'] : null;
+        return PendingRidePaymentModel.fromJson(data is Map ? data['pendingPayment'] : null);
+      },
     );
   }
 

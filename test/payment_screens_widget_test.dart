@@ -6,6 +6,7 @@ import 'package:ridonova/core/theme/app_theme.dart';
 import 'package:ridonova/features/auth/data/models/auth_models.dart';
 import 'package:ridonova/features/auth/providers/auth_provider.dart';
 import 'package:ridonova/features/home/data/models/payment_models.dart';
+import 'package:ridonova/features/home/data/models/pending_ride_payment_model.dart';
 import 'package:ridonova/features/home/data/models/ride_models.dart';
 import 'package:ridonova/features/home/data/repositories/payment_repository.dart';
 import 'package:ridonova/features/home/presentation/payment_history_screen.dart';
@@ -18,6 +19,9 @@ import 'package:ridonova/features/home/providers/ride_provider.dart';
 
 class _FakePaymentRepository implements PaymentRepository {
   bool shouldFail = false;
+
+  @override
+  Future<ApiResponse<PendingRidePaymentModel?>> getPendingRidePayment() async => ApiResponse.success(null);
 
   @override
   Future<ApiResponse<RazorpayOrderModel>> createRazorpayOrder({
